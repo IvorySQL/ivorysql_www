@@ -380,12 +380,12 @@
       "pg-kernel": {
         "label": "PG Kernel",
         "tagline": "In lockstep with every PostgreSQL release",
-        "description": "IvorySQL closely tracks PostgreSQL kernel development and ships new releases in step with each upstream version. The current release is built on the PostgreSQL 18 kernel, introducing Asynchronous I/O and Skip Scan for significant performance gains.",
+        "description": "IvorySQL 6.0 runs on PostgreSQL 19.0. REPACK (CONCURRENTLY) reorganizes tables and reclaims disk space while reads and writes continue, and logical replication now supports sequence values.",
         "points": [
           "Full SQL compliance & ACID transactions",
           "Native streaming replication & PITR",
-          "Asynchronous I/O for higher storage throughput",
-          "Skip Scan for faster multi-column index queries"
+          "Concurrent table reorganization with REPACK",
+          "Logical replication of sequence values"
         ]
       },
       "oracle": {
@@ -495,35 +495,47 @@
     "badge": "Developers",
     "heading": "Welcome to Developers",
     "intro": "IvorySQL is a noncommercial, all volunteer, free software project, and as such there is no formal list of feature requirements required for development. We enjoy allowing developers to explore the topics of their choosing, though we also ensure that all new features committed to IvorySQL are thoroughly vetted by our community of contributors and committers.",
-    "minorReleasesHeading": "Minor Releases",
+    "releaseScheduleHeading": "Release Schedule",
     "minorReleasesDescription": "The IvorySQL project aims to follow a predefined schedule, releasing at least one minor version per quarter. If additional releases are needed due to critical bug fixes or security issues, more releases will be made between these dates, so this list should be considered a minimum. IvorySQL closely follows PostgreSQL's release schedule, ensuring that a new minor version with the latest kernel updates will be released every quarter.",
-    "minorReleasesScheduleIntro": "The version release schedule for this year is as follows:",
+    "minorReleasesScheduleIntro": "Recent releases and the next planned release:",
     "releases": [
       {
-        "quarter": "1st Quarter",
+        "quarter": "Q1 2026",
         "version": "v5.3",
-        "kernel": "PG Kernel 18.3"
+        "kernel": "PG Kernel 18.3",
+        "released": true
       },
       {
-        "quarter": "2nd Quarter",
+        "quarter": "Q2 2026",
         "version": "v5.4",
-        "kernel": "PG Kernel 18.4"
+        "kernel": "PG Kernel 18.4",
+        "released": true
       },
       {
-        "quarter": "3rd Quarter",
+        "quarter": "Q3 2026",
         "version": "v5.6",
-        "kernel": "PG Kernel 18.6"
+        "kernel": "PG Kernel 18.6",
+        "released": true
       },
       {
-        "quarter": "4th Quarter",
-        "version": "v5.7",
-        "kernel": "PG Kernel 18.7"
+        "quarter": "Q4 2026",
+        "version": "v6.0",
+        "kernel": "PG Kernel 19.0",
+        "released": true
+      },
+      {
+        "quarter": "Q1 2027",
+        "version": "v6.1",
+        "kernel": "PG Kernel 19.1",
+        "released": false
       }
     ],
-    "releaseLabel": "Release {version}",
-    "nextMajorHeading": "Next Major Release",
-    "nextMajorDescription": "The next major version of IvorySQL is planned as v6.0, scheduled for release in Q4 2026. The current IvorySQL v6.0 development progress can be tracked on the GitHub Project page.",
-    "v6Schedule": "Scheduled for release in Q4 2026",
+    "releaseLabel": "IvorySQL {version}",
+    "released": "Released",
+    "planned": "Planned",
+    "nextReleaseHeading": "Current Development",
+    "nextReleaseDescription": "Following the IvorySQL 6.0 release, the next update in the 6.x series is v6.1. Follow development on the GitHub project board.",
+    "nextReleaseSchedule": "Tentatively targeted for Q1 2027, following PostgreSQL 19.1.",
     "githubProjectPage": "GitHub Project Page",
     "previousFeaturesHeading": "Previously Implemented Compatibility Features",
     "previousFeaturesDescription": "For Oracle-compatible features implemented in previous versions, please refer to the Oracle Compatibility List in IvorySQL Documentation Center.",

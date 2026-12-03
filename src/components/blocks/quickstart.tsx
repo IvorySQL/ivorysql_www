@@ -6,10 +6,15 @@ import { docUrl } from "@/lib/docs-version";
 import { cn } from "@/lib/utils";
 
 const OPTIONS_DEF = [
-  { key: "quickInstall", docPath: "3.1", external: true, icon: Zap },
+  {
+    key: "quickInstall",
+    docPath: "getting-started/quick_start",
+    external: true,
+    icon: Zap,
+  },
   {
     key: "containerDeploy",
-    docPath: "4.6.1",
+    docPath: "containerization/k8s_deployment",
     external: true,
     icon: Container,
   },

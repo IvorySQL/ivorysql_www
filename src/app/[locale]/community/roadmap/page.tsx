@@ -19,7 +19,12 @@ export async function generateMetadata({
   };
 }
 
-type Release = { quarter: string; version: string; kernel: string };
+type Release = {
+  quarter: string;
+  version: string;
+  kernel: string;
+  released: boolean;
+};
 
 export default async function RoadmapPage({
   params,
@@ -56,10 +61,10 @@ export default async function RoadmapPage({
           </p>
         </div>
 
-        {/* Minor Releases */}
+        {/* Release Schedule */}
         <div className="mx-auto mt-16 max-w-3xl">
           <h2 className="text-foreground text-2xl font-semibold">
-            {t("minorReleasesHeading")}
+            {t("releaseScheduleHeading")}
           </h2>
           <p className="text-muted-foreground mt-4 text-base leading-relaxed">
             {t("minorReleasesDescription")}
@@ -72,33 +77,36 @@ export default async function RoadmapPage({
             {releases.map((rel) => (
               <div
                 key={rel.version}
-                className="bg-muted/10 flex items-center justify-between rounded-xl border px-5 py-4"
+                className="bg-muted/10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border px-5 py-4"
               >
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                   <div className="text-foreground text-base font-semibold">
                     {rel.quarter}
                   </div>
-                  <div>
-                    <div className="text-foreground text-sm font-medium">
-                      {t("releaseLabel", { version: rel.version })}
-                    </div>
+                  <div className="text-foreground text-sm font-medium">
+                    {t("releaseLabel", { version: rel.version })}
                   </div>
                 </div>
-                <div className="text-muted-foreground font-mono text-sm">
-                  {rel.kernel}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <div className="text-muted-foreground font-mono text-sm">
+                    {rel.kernel}
+                  </div>
+                  <span className="bg-muted text-muted-foreground rounded-full px-2.5 py-1 text-xs font-medium">
+                    {t(rel.released ? "released" : "planned")}
+                  </span>
                 </div>
               </div>
             ))}
           </div>
         </div>
 
-        {/* Major Release */}
+        {/* Current Development */}
         <div className="mx-auto mt-16 max-w-3xl">
           <h2 className="text-foreground text-2xl font-semibold">
-            {t("nextMajorHeading")}
+            {t("nextReleaseHeading")}
           </h2>
           <p className="text-muted-foreground mt-4 text-base leading-relaxed">
-            {t("nextMajorDescription")}
+            {t("nextReleaseDescription")}
           </p>
           <div className="from-primary/5 mt-6 rounded-xl border bg-gradient-to-br to-transparent p-6">
             <div className="flex items-start gap-4">
@@ -106,9 +114,9 @@ export default async function RoadmapPage({
                 <ExternalLink className="size-5" />
               </div>
               <div className="flex-1">
-                <h3 className="text-foreground text-lg font-semibold">v6.0</h3>
+                <h3 className="text-foreground text-lg font-semibold">v6.1</h3>
                 <p className="text-muted-foreground mt-1 text-sm">
-                  {t("v6Schedule")}
+                  {t("nextReleaseSchedule")}
                 </p>
                 <a
                   href="https://github.com/orgs/IvorySQL/projects/28"
