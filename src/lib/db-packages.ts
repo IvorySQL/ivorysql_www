@@ -11,6 +11,8 @@
 export const GITHUB_RELEASES_URL =
   "https://github.com/IvorySQL/IvorySQL/releases";
 
+export const LTS_RELEASE_LINE = "1";
+
 export const DB_ARCHES = [
   "x86_64",
   "arm64",

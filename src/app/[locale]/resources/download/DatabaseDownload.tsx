@@ -14,6 +14,7 @@ import {
   DB_FORMAT_LABELS,
   formatPackageSize,
   GITHUB_RELEASES_URL,
+  LTS_RELEASE_LINE,
   type DbArch,
   type DbFormat,
   type DbRelease,
@@ -153,9 +154,7 @@ export function DatabaseDownload({ releases }: { releases: DbRelease[] }) {
     },
   );
 
-  // The highest major line is the flagship; the other maintained line is the
-  // long-term-support one. `releases` arrives ordered newest-major-first.
-  const isFlagship = release.tag === releases[0].tag;
+  const isLts = release.line === LTS_RELEASE_LINE;
 
   return (
     <div className="bg-card overflow-hidden rounded-2xl border">
@@ -190,7 +189,7 @@ export function DatabaseDownload({ releases }: { releases: DbRelease[] }) {
                 IvorySQL {release.version}
               </h2>
               <span className="rounded-full bg-blue-500/10 px-2.5 py-0.5 text-xs font-semibold text-blue-600 dark:text-blue-400">
-                {isFlagship ? t("database.latestStable") : t("database.lts")}
+                {isLts ? t("database.lts") : t("database.latestStable")}
               </span>
             </div>
             <p className="text-muted-foreground mt-1.5 text-sm">
