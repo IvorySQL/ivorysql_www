@@ -1,0 +1,149 @@
+---
+title: "IvorySQL 6.0 Released: PostgreSQL 19 in 15 Days, Real-Time Analytics, and Enhanced Oracle Compatibility"
+date: "2026-12-04"
+category: "product"
+categoryLabel: "Product"
+description: "IvorySQL 6.0 upgrades to PostgreSQL 19, adds 48 Oracle compatibility features, introduces a real-time query analytics engine, supports 34 extensions and tools, and improves cloud-native deployment and online CLA signing."
+image: "/images/news/ivorysql-v6-0-en.png"
+slug: "ivorysql-v6-0-released"
+---
+
+<h2 id="section-1">Introduction</h2>
+<p><strong>On December 4, 2026, the IvorySQL community officially released IvorySQL 6.0.</strong></p>
+<p>IvorySQL is an open-source database project initiated by Highgo Software and supported by the OpenAtom Foundation. Built on PostgreSQL, it provides Oracle compatibility.</p>
+<p>IvorySQL 6.0 upgrades its core to PostgreSQL 19 and further improves the efficiency of tracking and releasing upstream updates, shortening the turnaround for major releases to 15 calendar days after the upstream release. This release adds 48 Oracle compatibility features and 34 ecosystem components, introduces a real-time query analytics engine, and brings important updates to cloud-native deployment, online trials, and online CLA signing. Together, these improvements expand IvorySQL&#x27;s capabilities and use cases, opening up more possibilities for developers.</p>
+<h2 id="section-2">1. Core upgrade: keeping pace with PostgreSQL 19</h2>
+<p>IvorySQL continues to evolve alongside upstream PostgreSQL. Version 6.0 is based on PostgreSQL 19, giving users access to new capabilities from the upstream community:</p>
+<ul>
+<li>Online table reorganization (REPACK): the new REPACK command reclaims table space and reorganizes table data. REPACK (CONCURRENTLY) performs reorganization without blocking reads or writes on the table.</li>
+<li>Query plan optimization and control: the new pg_plan_advice and pg_stash_advice components allow users to influence the query optimizer&#x27;s plan choices and automatically apply plan advice to matching queries.</li>
+<li>I/O and query performance improvements: enhancements include automatic scaling of I/O worker processes, faster foreign-key checks, and improvements to query planning and execution.</li>
+</ul>
+<p>These are only some of the highlights in PostgreSQL 19. For more features and improvements, see the <a style="overflow-wrap: anywhere" href="https://www.postgresql.org/docs/release/19.0/" target="_blank" rel="noopener noreferrer">official PostgreSQL 19.0 release notes</a>.</p>
+<h2 id="section-3">2. Enhanced Oracle compatibility</h2>
+<p>Building on existing support for PL/iSQL, packages, data types, and built-in functions, IvorySQL 6.0 adds 48 Oracle compatibility features:</p>
+<h3 id="section-4">1. Object types and PL/iSQL programming</h3>
+<ul>
+<li><strong>Object types and typed references:</strong> define object types with <code>CREATE TYPE ... AS OBJECT</code>, construct objects using attribute-value constructors, and invoke member methods. Define typed <code>REF</code> columns and attributes, create references with <code>REF(table_alias)</code>, and dereference them with <code>DEREF</code>. Dump and restore preserve the row identifiers used by these references.</li>
+<li><strong>Transaction control in <code>AUTHID DEFINER</code> procedures:</strong> procedures running with definer privileges can execute <code>COMMIT</code> and <code>ROLLBACK</code> when the calling context permits transaction control.</li>
+<li><strong>Autonomous transactions:</strong> use <code>PRAGMA AUTONOMOUS_TRANSACTION</code> to run a block or routine in an independent transaction.</li>
+<li><strong>Record types in packages:</strong> declare record types with <code>TYPE ... IS RECORD</code> within packages and reference public record types from other packages.</li>
+<li><strong>Local routines in <code>WITH</code> clauses:</strong> declare functions and procedures in Oracle-style <code>WITH</code> clauses for use within the current statement.</li>
+<li><strong>User-defined exceptions:</strong> declare and raise named exceptions, and associate them with error codes using <code>PRAGMA EXCEPTION_INIT</code>.</li>
+<li><strong>Implicit records in cursor loops:</strong> use record variables implicitly declared by cursor <code>FOR</code> loops.</li>
+</ul>
+<h3 id="section-5">2. Job scheduling, concurrency, and session management</h3>
+<ul>
+<li><strong><code>DBMS_SCHEDULER</code>:</strong> manage jobs, programs, schedules, and execution history. To enable automatic execution, preload <code>ivorysql_ora</code>, set <code>ivorysql.scheduler = on</code>, and list the target databases in <code>ivorysql.scheduler_databases</code>.</li>
+<li><strong><code>DBMS_LOCK</code>:</strong> coordinate operations across sessions using application-level locks.</li>
+<li><strong><code>DBMS_TRANSACTION</code>:</strong> control transactions and manage savepoints in PL/iSQL.</li>
+<li><strong><code>DBMS_SESSION.RESET_PACKAGE</code>:</strong> reset the current session&#x27;s PL/iSQL package state so that packages are reinitialized on their next use.</li>
+<li><strong><code>DBMS_UTILITY</code>:</strong> inspect error stacks, call stacks, and backtraces.</li>
+<li><strong><code>DBMS_OUTPUT</code>:</strong> buffer PL/iSQL output and read it within the current session.</li>
+</ul>
+<h3 id="section-6">3. Indexes, constraints, and views</h3>
+<ul>
+<li><strong><code>CREATE INDEX ... ONLINE</code>:</strong> create indexes online using Oracle&#x27;s <code>ONLINE</code> syntax.</li>
+<li><strong><code>ALTER INDEX ... UNUSABLE</code>:</strong> mark an index as unusable. Until it is rebuilt, queries skip the index and writes stop maintaining it.</li>
+<li><strong><code>ALTER INDEX ... REBUILD</code>:</strong> rebuild indexes using Oracle syntax.</li>
+<li><strong><code>ALTER TABLE ... MODIFY ... NOT NULL</code>:</strong> add <code>NOT NULL</code> constraints using Oracle-style column modification syntax.</li>
+<li><strong><code>CREATE VIEW ... WITH READ ONLY</code>:</strong> create read-only views that reject writes.</li>
+</ul>
+<h3 id="section-7">4. File access, string matching, and encoding utilities</h3>
+<ul>
+<li><strong><code>UTL_FILE</code>:</strong> read and write files in PL/iSQL through database directory objects.</li>
+<li><strong><code>UTL_MATCH</code>:</strong> compare strings using edit distance and Jaro-Winkler similarity.</li>
+<li><strong><code>UTL_ENCODE</code>:</strong> encode and decode <code>RAW</code> values using <code>BASE64_ENCODE</code> and <code>BASE64_DECODE</code>.</li>
+<li><strong><code>UTL_URL.ESCAPE</code>:</strong> percent-encode characters in URL strings.</li>
+<li><strong><code>UTL_URL.UNESCAPE</code>:</strong> decode percent-encoded characters in URL strings.</li>
+<li><strong><code>UTL_RAW.CAST_TO_RAW</code>:</strong> convert character data to <code>RAW</code>.</li>
+<li><strong><code>DBMS_RANDOM</code>:</strong> generate random numbers and strings.</li>
+</ul>
+<h3 id="section-8">5. Queries, aggregation, and conditional evaluation</h3>
+<ul>
+<li><strong><code>LISTAGG</code>:</strong> concatenate values in the order specified by <code>WITHIN GROUP (ORDER BY ...)</code>.</li>
+<li><strong><code>STRAGG</code>:</strong> aggregate multiple strings into a single value.</li>
+<li><strong><code>ROWNUM</code> pseudocolumn:</strong> number result rows or limit the number of rows returned by queries in Oracle mode.</li>
+<li><strong><code>LNNVL</code>:</strong> return true when a condition is false or unknown.</li>
+</ul>
+<h3 id="section-9">6. Data dictionary and runtime status views</h3>
+<ul>
+<li><strong><code>SYS.V$SESSION</code>:</strong> display database session information.</li>
+<li><strong><code>SYS.V$PROCESS</code>:</strong> display database backend process information.</li>
+<li><strong><code>SYS.V$PARAMETER</code>:</strong> display database configuration parameters.</li>
+<li><strong><code>SYS.DBA_CONS_COLUMNS</code>:</strong> list columns involved in constraints throughout the database.</li>
+<li><strong><code>SYS.ALL_CONS_COLUMNS</code>:</strong> list columns involved in constraints visible to the current user.</li>
+<li><strong><code>SYS.USER_CONS_COLUMNS</code>:</strong> list columns involved in constraints owned by the current user.</li>
+<li><strong><code>SYS.ALL_TAB_COLUMNS</code>:</strong> display column information for tables and views visible to the current user.</li>
+</ul>
+<h3 id="section-10">7. Type conversion and scalar functions</h3>
+<ul>
+<li><strong><code>TO_NUMBER</code> input parsing:</strong> accept scientific notation and input with leading or trailing spaces when no format model is specified.</li>
+<li><strong><code>ASCII</code> function overloads:</strong> accept Oracle-compatible character, numeric, and datetime types.</li>
+<li><strong><code>TO_BINARY_FLOAT</code>:</strong> convert supported input to <code>BINARY_FLOAT</code>.</li>
+<li><strong><code>TO_BINARY_DOUBLE</code>:</strong> convert supported input to <code>BINARY_DOUBLE</code>.</li>
+<li><strong><code>NANVL</code>:</strong> return a specified replacement value when the input is <code>NaN</code>.</li>
+<li><strong><code>LENGTHC</code>:</strong> count complete Unicode characters.</li>
+<li><strong><code>RAWTOHEX</code>:</strong> convert values to hexadecimal text.</li>
+<li><strong><code>VSIZE</code>:</strong> return the number of bytes occupied by a value&#x27;s internal representation.</li>
+<li><strong><code>DBTIMEZONE</code>:</strong> read the database time zone configured in <code>ivorysql.dbtimezone</code>.</li>
+</ul>
+<h3 id="section-11">8. Identifiers, client prompts, and configuration</h3>
+<ul>
+<li><strong>Reserved <code>ivorysql</code> configuration prefix:</strong> reject <code>SET</code> and <code>RESET</code> for unrecognized <code>ivorysql.*</code> parameters.</li>
+<li><strong>Oracle mode in the <code>psql</code> prompt:</strong> use <code>%o</code> in the prompt to display <code>[ORA]</code> when the session is in Oracle mode. The indicator updates as the session mode changes.</li>
+<li><strong><code>#</code> in identifiers:</strong> allow <code>#</code> in unquoted Oracle identifiers.</li>
+</ul>
+<h2 id="section-12">3. Introducing a real-time query analytics engine</h2>
+<p>IvorySQL 6.0 combines row-based transaction processing, columnar analytics, and an open lakehouse to extend its existing transactional capabilities with real-time query analytics. Application writes continue through the existing transaction path. Through the existing SQL interface, analytical queries can use DuckDB&#x27;s vectorized execution engine to accelerate aggregations and joins directly on the original tables. For broad scans and frequent statistical queries, users can also query continuously synchronized Iceberg columnar mirrors, substantially improving analytics efficiency and making committed business data available for analysis sooner.</p>
+<p>The engine consists of three core modules:</p>
+<ul>
+<li>ivy_mooncake provides the SQL interface for columnar mirrors and handles their creation and management.</li>
+<li>ivy_moonlink performs the initial copy of source tables, continuously captures committed changes through logical replication, and synchronizes and persists the data to Iceberg columnar mirror tables.</li>
+<li>ivy_duckdb integrates DuckDB&#x27;s vectorized execution engine into IvorySQL. It can scan original application tables directly or read Iceberg columnar mirror tables that remain synchronized with them.</li>
+</ul>
+<p>IvorySQL retains the upstream projects&#x27; data access, incremental synchronization, and analytics capabilities. Users can query existing application tables and columnar mirrors through SQL, read external files such as Parquet and CSV directly, and use DuckDB&#x27;s vectorized execution to accelerate scans, aggregations, and multi-table joins. Committed inserts, updates, and deletes in transactional tables are continuously synchronized to columnar mirrors for near-real-time analytics. Building on these capabilities, IvorySQL 6.0 adapts the real-time query analytics engine to Oracle compatibility mode.</p>
+<h2 id="section-13">4. Other features and improvements</h2>
+<ul>
+<li><strong>Bug fixes and compatibility improvements</strong>
+<ul>
+<li>Fixes multiple Oracle compatibility issues involving NUMBER formatting, string handling, regular expressions, type conversion, system views, and PL/iSQL packages.</li>
+<li>Fixes FORCE VIEW invalidation under concurrent DDL and improves cache updates after changes to package record types.</li>
+<li>Fixes issues with Oracle ROWNUM and OUT-parameter callbacks during LLVM JIT execution, with related exception-handling improvements.</li>
+<li>Improves database tools, extension builds, and automated testing to further strengthen release stability.</li>
+</ul>
+</li>
+<li><strong>Extension ecosystem and tool updates</strong>
+<ul>
+<li>IvorySQL 6.0 supports <strong>34 extensions and tools</strong>, covering analytics, full-text search, geospatial data, database monitoring, backup and recovery, connection pooling, and data integration.</li>
+</ul>
+</li>
+<li><strong>Multi-platform and cloud-native deployment support</strong>
+<ul>
+<li>Provides installation packages for X86, ARM, MIPS, and LoongArch, along with a YUM repository hosted in China for faster installation and updates for users in China.</li>
+<li>Supports rapid deployment of standalone databases or high-availability clusters through Docker Compose, Podman, Swarm, Helm, and the IvorySQL 6.0 Operator.</li>
+<li>Releases IvorySQL Cloud 6.0, providing database subscription management, full-lifecycle operational orchestration, and integration with ecosystem services.</li>
+</ul>
+</li>
+<li><strong>Online CLA signing</strong>
+<ul>
+<li>IvorySQL 6.0 introduces a new online CLA signing system. When a contributor without a signed CLA submits a PR, a bot automatically checks their signing status and provides a one-click signing link. Contributors can sign online using their GitHub account, and a PDF confirmation is automatically sent to their email. A single signature covers the relevant IvorySQL community repositories, removing email exchanges and manual waiting to make collaboration smoother.</li>
+</ul>
+</li>
+</ul>
+<h2 id="section-14">5. Getting started</h2>
+<p>IvorySQL 6.0 supports deployment through the available Yum, RPM, source, Docker, and Kubernetes installation methods, as well as an online trial.</p>
+<ul>
+<li>Download: <a style="overflow-wrap: anywhere" href="https://github.com/IvorySQL/IvorySQL/releases/tag/IvorySQL_6.0" target="_blank" rel="noopener noreferrer">https://github.com/IvorySQL/IvorySQL/releases/tag/IvorySQL_6.0</a></li>
+<li>Documentation: <a style="overflow-wrap: anywhere" href="https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/" target="_blank" rel="noopener noreferrer">https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/</a></li>
+<li>Online trial: <a style="overflow-wrap: anywhere" href="https://pgnexus.ai/sandboxes" target="_blank" rel="noopener noreferrer">IvorySQL 6.0 experiments in the PGNexus sandbox</a></li>
+</ul>
+<h2 id="section-15">6. Acknowledgments</h2>
+<p>The release of IvorySQL 6.0 is made possible by the open-source community&#x27;s collective efforts. This release brings together more than 150 contributors from around the world, whose code, issue reports, feature improvements, documentation, and community collaboration continue to advance IvorySQL.</p>
+<p>The IvorySQL community sincerely thanks everyone who contributed to the development, testing, documentation, and ecosystem of version 6.0, as well as the community members who have supported and followed the project over the years. Every contribution helps IvorySQL grow.</p>
+<h2 id="section-16">7. Join the community</h2>
+<p>IvorySQL is licensed under Apache 2.0. We welcome contributions on GitHub, AtomGit, and Gitee, and invite users to join community discussion groups to share issues and suggestions.</p>
+<ul>
+<li>Website: <a style="overflow-wrap: anywhere" href="https://www.ivorysql.org" target="_blank" rel="noopener noreferrer">https://www.ivorysql.org</a></li>
+<li>GitHub: <a style="overflow-wrap: anywhere" href="https://github.com/IvorySQL/IvorySQL" target="_blank" rel="noopener noreferrer">https://github.com/IvorySQL/IvorySQL</a></li>
+</ul>
