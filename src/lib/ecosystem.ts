@@ -4,6 +4,7 @@ export type ToolStatus = "supported" | "progress" | "planned" | "proprietary";
 
 export type ToolMeta = {
   url?: string;
+  docPath?: string;
 };
 
 export type EcosystemCategory = {
@@ -79,6 +80,32 @@ export const TOOL_META: Record<string, ToolMeta> = {
   "Docker Compose": { url: "https://docs.docker.com/compose/" },
   Podman: { url: "https://podman.io/" },
   "Docker Swarm": { url: "https://docs.docker.com/engine/swarm/" },
+  ivy_duckdb: { docPath: "htap/ivy_duckdb/user_guide" },
+  ivy_mooncake: { docPath: "htap/ivy_mooncake/user_guide" },
+  ivy_moonlink: { docPath: "htap/ivy_moonlink/design" },
+  pgaudit: { docPath: "ecosystem_components/pgaudit" },
+  pg_bigm: { docPath: "ecosystem_components/pg_bigm" },
+  pg_curl: { docPath: "ecosystem_components/pg_curl" },
+  PgDog: { docPath: "ecosystem_components/pgdog" },
+  pg_hint_plan: { docPath: "ecosystem_components/pg_hint_plan" },
+  pg_jieba: { docPath: "ecosystem_components/pg_jieba" },
+  pg_partman: { docPath: "ecosystem_components/pg_partman" },
+  pg_profile: { docPath: "ecosystem_components/pg_profile" },
+  pg_readonly: { docPath: "ecosystem_components/pg_readonly" },
+  pg_repack: { docPath: "ecosystem_components/pg_repack" },
+  PGroonga: { docPath: "ecosystem_components/pgroonga" },
+  pg_show_plans: { docPath: "ecosystem_components/pg_show_plans" },
+  "pgsql-http": { docPath: "ecosystem_components/pgsql_http" },
+  pg_stat_monitor: { docPath: "ecosystem_components/pg_stat_monitor" },
+  pg_textsearch: { docPath: "ecosystem_components/pg_textsearch" },
+  pg_track_settings: { docPath: "ecosystem_components/pg_track_settings" },
+  pgtt: { docPath: "ecosystem_components/pgtt" },
+  plpgsql_check: { docPath: "ecosystem_components/plpgsql_check" },
+  redis_fdw: { docPath: "ecosystem_components/redis_fdw" },
+  set_user: { docPath: "ecosystem_components/set_user" },
+  system_stats: { docPath: "ecosystem_components/system_stats" },
+  wal2json: { docPath: "ecosystem_components/wal2json" },
+  zhparser: { docPath: "ecosystem_components/zhparser" },
 };
 
 // ─── Status ───────────────────────────────────────────────────────────────────
@@ -120,6 +147,7 @@ export const CATEGORIES: EcosystemCategory[] = [
     tools: [
       "pgpool-II",
       "pgBouncer",
+      "PgDog",
       "odyssey",
       "HAProxy",
       "ShardingSphere",
@@ -166,6 +194,10 @@ export const CATEGORIES: EcosystemCategory[] = [
       "Go",
       "NodeJS",
       "Python",
+      "pg_curl",
+      "pgsql-http",
+      "pgtt",
+      "plpgsql_check",
     ],
   },
   {
@@ -180,6 +212,14 @@ export const CATEGORIES: EcosystemCategory[] = [
       "pg_cron",
       "pgAgent",
       "pg_jobs",
+      "pg_hint_plan",
+      "pg_partman",
+      "pg_profile",
+      "pg_repack",
+      "pg_show_plans",
+      "pg_stat_monitor",
+      "pg_track_settings",
+      "system_stats",
     ],
   },
   {
@@ -190,6 +230,8 @@ export const CATEGORIES: EcosystemCategory[] = [
       "pglogical",
       "mysql_fdw",
       "oracle_fdw",
+      "redis_fdw",
+      "wal2json",
       "Ora2Pg",
       "ivyMigration",
       "ivyEvaluation",
@@ -214,6 +256,21 @@ export const CATEGORIES: EcosystemCategory[] = [
       "PostgreSQL AGE",
       "FerretDB",
     ],
+  },
+  {
+    key: "realtimeAnalytics",
+    accent: "amber",
+    tools: ["ivy_duckdb", "ivy_mooncake", "ivy_moonlink"],
+  },
+  {
+    key: "fullTextSearch",
+    accent: "indigo",
+    tools: ["pg_bigm", "pg_jieba", "PGroonga", "pg_textsearch", "zhparser"],
+  },
+  {
+    key: "securityAudit",
+    accent: "teal",
+    tools: ["pgaudit", "pg_readonly", "set_user"],
   },
 ];
 

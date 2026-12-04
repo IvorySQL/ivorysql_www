@@ -1,6 +1,7 @@
 import {
   DB_ARCHES,
   DB_FORMATS,
+  LTS_RELEASE_LINE,
   type DbArch,
   type DbFormat,
   type DbPackage,
@@ -59,16 +60,6 @@ const RELEASES_ENDPOINT =
 const FETCH_TIMEOUT_MS = 15_000;
 
 /**
- * How many maintained release lines to surface as tabs.
- *
- * Two is deliberate: a line stops appearing once it stops shipping, because
- * `selectReleases` ranks lines by how recently they released. When a new major
- * line arrives and the previous one goes end-of-life, the retired line falls
- * off on its own — no edit here.
- */
-const ACTIVE_LINE_COUNT = 2;
-
-/**
  * Asset filename suffix → architecture and package format.
  *
  * RPM and DEB use different names for the same hardware (`x86_64`/`amd64`,
@@ -117,39 +108,39 @@ function parseAssetName(
   return null;
 }
 
-/**
- * Picks the maintained release lines: the newest release of each major line,
- * ranked by how recently that line shipped, then ordered newest-major-first
- * for display.
- *
- * Ranking by recency rather than by version number is deliberate. The 4.x
- * line's latest release (4.6, Sep 2025) has a higher version number than the
- * 1.x line's (1.23, Jul 2026) but is older in time, and 4.x is no longer
- * maintained — "shipped most recently" is what actually identifies an active
- * line.
- */
 function selectReleases(releases: RawRelease[]): RawRelease[] {
-  const newestPerLine = new Map<string, RawRelease>();
+  const versionOrder = new Intl.Collator("en", { numeric: true });
+  let latestStable: { major: number; release: RawRelease } | undefined;
+  let lts: { version: string; release: RawRelease } | undefined;
 
   for (const release of releases) {
     if (release.draft || release.prerelease) continue;
     const parsed = parseTag(release.tag_name);
     if (!parsed) continue;
 
-    const incumbent = newestPerLine.get(parsed.line);
-    if (!incumbent || release.published_at > incumbent.published_at) {
-      newestPerLine.set(parsed.line, release);
+    if (parsed.line === LTS_RELEASE_LINE) {
+      if (!lts || versionOrder.compare(parsed.version, lts.version) > 0) {
+        lts = { version: parsed.version, release };
+      }
+      continue;
+    }
+
+    if (!release.assets.some((asset) => parseAssetName(asset.name))) continue;
+
+    const major = Number(parsed.line);
+    if (
+      !latestStable ||
+      major > latestStable.major ||
+      (major === latestStable.major &&
+        release.published_at > latestStable.release.published_at)
+    ) {
+      latestStable = { major, release };
     }
   }
 
-  return Array.from(newestPerLine.values())
-    .sort((a, b) => b.published_at.localeCompare(a.published_at))
-    .slice(0, ACTIVE_LINE_COUNT)
-    .sort(
-      (a, b) =>
-        Number(parseTag(b.tag_name)?.line ?? 0) -
-        Number(parseTag(a.tag_name)?.line ?? 0),
-    );
+  return [latestStable?.release, lts?.release].filter(
+    (release) => release !== undefined,
+  );
 }
 
 const ARCH_ORDER = new Map(DB_ARCHES.map((arch, index) => [arch, index]));

@@ -557,11 +557,11 @@
   },
   "EcosystemPage": {
     "metaTitle": "生态与兼容性",
-    "metaDescription": "IvorySQL 生态系统：55+ 款工具覆盖连接管理、高可用、驱动程序、监控运维与数据集成，并通过国产 CPU/操作系统兼容性认证。",
+    "metaDescription": "了解 IvorySQL 的生态工具与扩展，覆盖实时查询分析、全文检索、监控运维和数据集成，并查看 CPU 与操作系统兼容性认证。",
     "ogTitle": "IvorySQL 生态与兼容性",
-    "ogDescription": "覆盖技术栈每一层的 55+ 款工具，并已通过主流国产 CPU（鲲鹏、龙芯、飞腾等）和操作系统（麒麟、统信 UOS、openEuler 等）的兼容性认证。",
+    "ogDescription": "探索 IvorySQL 生态工具与扩展，查看主流国产 CPU 和操作系统兼容性认证。",
     "heading": "生态与工具",
-    "subheading": "社区提供了丰富的工具生态，涵盖客户端工具、高可用工具、云原生工具、监控运维工具、备份恢复工具以及地理空间工具。",
+    "subheading": "探索 IvorySQL 的生态工具与扩展，涵盖连接管理、高可用、监控运维、实时查询分析、全文检索等场景。",
     "domesticCompatTitle": "国产化兼容与认证",
     "domesticCompatDescription": "已通过主流国产 CPU 与操作系统的兼容性认证，可用于安全可控的部署环境。",
     "browseDocsLink": "浏览完整的生态系统文档",
@@ -736,6 +736,84 @@
       },
       "Docker Swarm": {
         "desc": "原生 Docker 集群方案，用于以副本化、高可用的方式部署 IvorySQL。"
+      },
+      "ivy_duckdb": {
+        "desc": "使用 DuckDB 在 IvorySQL 行存表上执行分析查询。"
+      },
+      "ivy_mooncake": {
+        "desc": "为 IvorySQL 表建立 Iceberg 列存镜像，支持实时分析。"
+      },
+      "ivy_moonlink": {
+        "desc": "同步表数据变更并维护 Iceberg 列存镜像。"
+      },
+      "pgaudit": {
+        "desc": "记录细粒度的会话和对象审计日志。"
+      },
+      "pg_bigm": {
+        "desc": "使用二元组索引加速子串检索。"
+      },
+      "pg_curl": {
+        "desc": "通过 libcurl 在 SQL 中执行网络数据传输。"
+      },
+      "PgDog": {
+        "desc": "提供连接池、负载均衡和分片的 PostgreSQL 代理。"
+      },
+      "pg_hint_plan": {
+        "desc": "通过 SQL 注释中的提示引导查询规划器。"
+      },
+      "pg_jieba": {
+        "desc": "使用结巴中文分词支持全文检索。"
+      },
+      "pg_partman": {
+        "desc": "自动创建和维护表分区。"
+      },
+      "pg_profile": {
+        "desc": "对数据库统计信息进行采样并生成历史负载报告。"
+      },
+      "pg_readonly": {
+        "desc": "将数据库集群置于只读模式。"
+      },
+      "pg_repack": {
+        "desc": "在线重组表和索引以回收空间。"
+      },
+      "PGroonga": {
+        "desc": "借助 Groonga 索引提供多语言全文检索。"
+      },
+      "pg_show_plans": {
+        "desc": "查看正在运行的查询的执行计划。"
+      },
+      "pgsql-http": {
+        "desc": "直接从 SQL 发起 HTTP 请求。"
+      },
+      "pg_stat_monitor": {
+        "desc": "采集查询性能指标，包括查询延迟分布。"
+      },
+      "pg_textsearch": {
+        "desc": "提供支持 BM25 相关性排序的全文检索。"
+      },
+      "pg_track_settings": {
+        "desc": "跟踪数据库配置的变更历史。"
+      },
+      "pgtt": {
+        "desc": "支持 Oracle 风格的全局临时表。"
+      },
+      "plpgsql_check": {
+        "desc": "检查 PL/pgSQL 例程中的错误和潜在问题。"
+      },
+      "redis_fdw": {
+        "desc": "将 Redis 数据映射为外部表，可通过 SQL 查询。"
+      },
+      "set_user": {
+        "desc": "提供受控的角色切换和审计日志。"
+      },
+      "system_stats": {
+        "desc": "通过 SQL 函数提供操作系统指标。"
+      },
+      "wal2json": {
+        "desc": "以 JSON 输出逻辑解码产生的变更，用于变更数据捕获。"
+      },
+      "zhparser": {
+        "desc": "为全文检索提供中文分词。"
       }
     },
     "categories": {
@@ -762,6 +840,18 @@
       "aiGeo": {
         "title": "AI、地理与多模型",
         "desc": "向量搜索、时序数据、地理空间与图扩展"
+      },
+      "realtimeAnalytics": {
+        "title": "实时查询分析",
+        "desc": "DuckDB 查询执行与持续同步的 Iceberg 镜像"
+      },
+      "fullTextSearch": {
+        "title": "全文检索",
+        "desc": "文本索引、相关性排序与多语言分词"
+      },
+      "securityAudit": {
+        "title": "安全与审计",
+        "desc": "审计日志、只读控制与角色切换"
       }
     },
     "platformFooters": [
@@ -1003,7 +1093,7 @@
     "badge": "参与共建",
     "heroTitle": "IvorySQL 贡献指南",
     "heroDescription": "IvorySQL 的成长离不开<strong>全球开发者、测试人员、文档作者、翻译者、社区布道者和使用者的持续参与</strong>。本页面概述社区当前的主要贡献方式与激励政策，详细的操作指南请参阅 <guide>IvorySQL 文档站贡献指南</guide>。",
-    "guideUrl": "https://docs.ivorysql.org/cn/ivorysql-doc/master/contribution/contribution_guide",
+    "guideUrl": "https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/contribution/contribution_guide",
     "codeOfConductUrl": "https://github.com/IvorySQL/IvorySQL/blob/master/CODE_OF_CONDUCT_CN.md",
     "waysToContributeHeading": "贡献方式",
     "waysToContributeIntro": "IvorySQL 社区始终坚持<strong>“开源无门槛，贡献无大小”</strong>。你可以根据自己的经验、兴趣和时间，选择适合自己的参与方式：",
@@ -1089,19 +1179,20 @@
     "codeOfConductNotice": "请务必阅读并遵守我们的 <coc>IvorySQL社区行为准则</coc>。",
     "gettingStartedHeading": "快速开始",
     "gettingStartedStep1": "注册 GitHub 账号，熟悉基本的 Git 工作流",
-    "gettingStartedStep2Heading": "签署贡献者许可协议（CLA）",
-    "claIndividual": "个人贡献者 CLA",
-    "claCorporate": "企业贡献者 CLA",
-    "claAtomGitNote": "提示：如果在 AtomGit 上进行贡献，可以自动完成 CLA 签署。",
-    "gettingStartedStep3": "阅读详细<guide>贡献指南</guide>，了解：",
-    "gettingStartedStep3Items": [
+    "gettingStartedReadGuide": "阅读详细<guide>贡献指南</guide>，了解：",
+    "gettingStartedGuideItems": [
       "社区协作流程",
       "代码贡献指南",
       "生态组件适配流程",
       "测试和文档要求"
     ],
-    "gettingStartedStep4": "选择感兴趣的方向，找到要处理的 Issue",
-    "gettingStartedStep5": "提交你的第一个 PR，加入社区！",
+    "gettingStartedFindIssue": "选择感兴趣的方向，找到要处理的 Issue",
+    "gettingStartedOpenPR": "提交你的第一个拉取请求（PR）",
+    "claHeading": "签署贡献者许可协议（CLA）",
+    "claIndividual": "在 GitHub 上以个人身份贡献时，请按 PR 中的 CLA 检查提示进入 <signing>IvorySQL CLA 在线签署页面</signing>，使用提交 PR 的 GitHub 账号登录并在线签署。签署后，PR 检查结果会自动更新，协议副本会通过邮件发送给你。",
+    "claCorporate": "企业贡献者 CLA",
+    "claAtomGitNote": "通过 AtomGit 贡献时，按平台提示完成签署。",
+    "claReviewNote": "需要进行 CLA 检查的 PR 须通过检查后才能进入评审。",
     "needHelpHeading": "需要帮助？",
     "needHelpItems": [
       {
