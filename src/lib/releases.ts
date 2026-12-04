@@ -14,7 +14,7 @@ export type HistoricalVersion = {
 
 export const CURRENT_VERSIONS: CurrentVersion[] = [
   {
-    date: "Dec 3, 2026",
+    date: "Dec 4, 2026",
     version: "IvorySQL 6.0 STABLE",
     url: "https://docs.ivorysql.org/en/ivorysql-doc/v6.0/release_notes.html",
     pg: "PostgreSQL 19.0",
