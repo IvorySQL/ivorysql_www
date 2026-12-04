@@ -1,7 +1,6 @@
 import Image from "next/image";
 
 import {
-  ArrowRight,
   BookOpen,
   Code,
   GitPullRequest,
@@ -111,7 +110,7 @@ export default async function ContributionGuidelinesPage({
     title: string;
     desc: string;
   }>;
-  const step3Items = t.raw("gettingStartedStep3Items") as string[];
+  const guideItems = t.raw("gettingStartedGuideItems") as string[];
   const needHelpItems = t.raw("needHelpItems") as Array<{
     label: string;
     value: string;
@@ -279,58 +278,67 @@ export default async function ContributionGuidelinesPage({
               {t("gettingStartedStep1")}
             </li>
 
-            <li>
-              <p className="text-muted-foreground text-base leading-relaxed">
-                <span className="text-foreground font-medium">2. </span>
-                {t("gettingStartedStep2Heading")}
-              </p>
-              <div className="mt-4 rounded-xl border bg-amber-50 px-5 py-4 dark:bg-amber-900/20">
-                <div className="space-y-3">
-                  <a
-                    href="/pdf/individual_cla.pdf"
-                    className="group flex items-center gap-3 rounded-lg border border-amber-200/60 bg-white/70 px-4 py-3 text-sm font-medium text-amber-900 transition-colors hover:border-amber-300 hover:bg-white dark:border-amber-800/40 dark:bg-amber-900/30 dark:text-amber-200 dark:hover:border-amber-700 dark:hover:bg-amber-900/50"
-                  >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-amber-100 text-amber-700 dark:bg-amber-800/60 dark:text-amber-300">
-                      <span className="text-xs font-bold">I</span>
-                    </span>
-                    <span className="flex-1">{t("claIndividual")}</span>
-                    <ArrowRight className="text-muted-foreground size-3.5 transition-transform group-hover:translate-x-0.5" />
-                  </a>
-                  <a
-                    href="/pdf/corporate_cla.pdf"
-                    className="group flex items-center gap-3 rounded-lg border border-amber-200/60 bg-white/70 px-4 py-3 text-sm font-medium text-amber-900 transition-colors hover:border-amber-300 hover:bg-white dark:border-amber-800/40 dark:bg-amber-900/30 dark:text-amber-200 dark:hover:border-amber-700 dark:hover:bg-amber-900/50"
-                  >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-amber-100 text-amber-700 dark:bg-amber-800/60 dark:text-amber-300">
-                      <span className="text-xs font-bold">C</span>
-                    </span>
-                    <span className="flex-1">{t("claCorporate")}</span>
-                    <ArrowRight className="text-muted-foreground size-3.5 transition-transform group-hover:translate-x-0.5" />
-                  </a>
-                </div>
-                <p className="mt-3 text-sm text-amber-800 dark:text-amber-300">
-                  {t("claAtomGitNote")}
-                </p>
-              </div>
-            </li>
-
             <li className="text-muted-foreground text-base leading-relaxed">
-              <span className="text-foreground font-medium">3. </span>
-              {t.rich("gettingStartedStep3", { guide: guideTag })}
+              <span className="text-foreground font-medium">2. </span>
+              {t.rich("gettingStartedReadGuide", { guide: guideTag })}
               <ul className="mt-3 list-disc space-y-1.5 pl-6 text-sm">
-                {step3Items.map((item, i) => (
+                {guideItems.map((item, i) => (
                   <li key={i}>{item}</li>
                 ))}
               </ul>
             </li>
 
             <li className="text-muted-foreground text-base leading-relaxed">
-              <span className="text-foreground font-medium">4. </span>
-              {t("gettingStartedStep4")}
+              <span className="text-foreground font-medium">3. </span>
+              {t("gettingStartedFindIssue")}
             </li>
 
             <li className="text-muted-foreground text-base leading-relaxed">
-              <span className="text-foreground font-medium">5. </span>
-              {t("gettingStartedStep5")}
+              <span className="text-foreground font-medium">4. </span>
+              {t("gettingStartedOpenPR")}
+            </li>
+
+            <li className="text-muted-foreground text-base leading-relaxed">
+              <p>
+                <span className="text-foreground font-medium">5. </span>
+                {t("claHeading")}
+              </p>
+              <div className="mt-4 space-y-3 rounded-xl border bg-amber-50 px-5 py-4 text-sm dark:bg-amber-900/20">
+                <p>
+                  {t.rich("claIndividual", {
+                    signing: (chunks) => (
+                      <a
+                        href="https://cla.ivorysql.org"
+                        className="text-primary font-medium underline"
+                      >
+                        {chunks}
+                      </a>
+                    ),
+                  })}
+                </p>
+                <p>
+                  {t.rich("claCorporate", {
+                    agreement: (chunks) => (
+                      <a
+                        href="/pdf/corporate_cla.pdf"
+                        className="text-primary font-medium underline"
+                      >
+                        {chunks}
+                      </a>
+                    ),
+                    email: (chunks) => (
+                      <a
+                        href="mailto:cla@ivorysql.org"
+                        className="text-primary font-medium underline"
+                      >
+                        {chunks}
+                      </a>
+                    ),
+                  })}
+                </p>
+                <p>{t("claAtomGitNote")}</p>
+                <p>{t("claReviewNote")}</p>
+              </div>
             </li>
           </ol>
         </div>

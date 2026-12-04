@@ -1003,7 +1003,7 @@
     "badge": "Get Involved",
     "heroTitle": "IvorySQL Contribution Guidelines",
     "heroDescription": "IvorySQL grows through contributions from <strong>developers, testers, documentation writers, translators, community advocates, and users around the world</strong>. This page summarizes the main ways to participate in the community and the current incentive policy. For step-by-step contribution instructions, please refer to the <guide>Contribution Guide on the IvorySQL documentation site</guide>.",
-    "guideUrl": "https://docs.ivorysql.org/en/ivorysql-doc/master/contribution/contribution_guide",
+    "guideUrl": "https://docs.ivorysql.org/en/ivorysql-doc/v6.0/contribution/contribution_guide",
     "codeOfConductUrl": "https://github.com/IvorySQL/IvorySQL/blob/master/CODE_OF_CONDUCT.md",
     "waysToContributeHeading": "Ways to Contribute",
     "waysToContributeIntro": "The IvorySQL community believes that <strong>open source should be approachable and that no contribution is too small</strong>. You can participate in a way that matches your background and interests:",
@@ -1087,19 +1087,20 @@
     "codeOfConductNotice": "Please read and abide by our <coc>IvorySQL Community Code of Conduct</coc>.",
     "gettingStartedHeading": "Getting Started",
     "gettingStartedStep1": "Register a GitHub account and familiarize yourself with basic Git workflows",
-    "gettingStartedStep2Heading": "Sign the Contributor License Agreement (CLA)",
-    "claIndividual": "Individual contributor CLA",
-    "claCorporate": "Corporate contributor CLA",
-    "claAtomGitNote": "Note: If you contribute via AtomGit, the CLA signing can be completed automatically.",
-    "gettingStartedStep3": "Read the detailed <guide>Contribution Guide</guide> to understand:",
-    "gettingStartedStep3Items": [
+    "gettingStartedReadGuide": "Read the detailed <guide>Contribution Guide</guide> to understand:",
+    "gettingStartedGuideItems": [
       "Community collaboration process",
       "Code contribution guidelines",
       "Ecosystem component adaptation workflow",
       "Testing and documentation requirements"
     ],
-    "gettingStartedStep4": "Choose an area of interest and find an Issue to work on",
-    "gettingStartedStep5": "Submit your first PR and join the community!",
+    "gettingStartedFindIssue": "Choose an area of interest and find an Issue to work on",
+    "gettingStartedOpenPR": "Open your first pull request (PR)",
+    "claHeading": "Sign the Contributor License Agreement (CLA)",
+    "claIndividual": "For individual contributions on GitHub, follow the CLA check on your PR to the <signing>IvorySQL CLA signing page</signing>. Use the GitHub account that opened the PR to sign online. The check updates automatically, and you’ll receive a copy of the signed agreement by email.",
+    "claCorporate": "Corporate contributors should download and sign the <agreement>corporate CLA</agreement> and email the signed PDF to <email>cla@ivorysql.org</email>.",
+    "claAtomGitNote": "For AtomGit contributions, follow the signing prompts on AtomGit.",
+    "claReviewNote": "PRs that require a CLA check must pass it before review.",
     "needHelpHeading": "Need Help?",
     "needHelpItems": [
       {

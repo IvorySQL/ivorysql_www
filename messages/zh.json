@@ -1003,7 +1003,7 @@
     "badge": "参与共建",
     "heroTitle": "IvorySQL 贡献指南",
     "heroDescription": "IvorySQL 的成长离不开<strong>全球开发者、测试人员、文档作者、翻译者、社区布道者和使用者的持续参与</strong>。本页面概述社区当前的主要贡献方式与激励政策，详细的操作指南请参阅 <guide>IvorySQL 文档站贡献指南</guide>。",
-    "guideUrl": "https://docs.ivorysql.org/cn/ivorysql-doc/master/contribution/contribution_guide",
+    "guideUrl": "https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/contribution/contribution_guide",
     "codeOfConductUrl": "https://github.com/IvorySQL/IvorySQL/blob/master/CODE_OF_CONDUCT_CN.md",
     "waysToContributeHeading": "贡献方式",
     "waysToContributeIntro": "IvorySQL 社区始终坚持<strong>“开源无门槛，贡献无大小”</strong>。你可以根据自己的经验、兴趣和时间，选择适合自己的参与方式：",
@@ -1089,19 +1089,20 @@
     "codeOfConductNotice": "请务必阅读并遵守我们的 <coc>IvorySQL社区行为准则</coc>。",
     "gettingStartedHeading": "快速开始",
     "gettingStartedStep1": "注册 GitHub 账号，熟悉基本的 Git 工作流",
-    "gettingStartedStep2Heading": "签署贡献者许可协议（CLA）",
-    "claIndividual": "个人贡献者 CLA",
-    "claCorporate": "企业贡献者 CLA",
-    "claAtomGitNote": "提示：如果在 AtomGit 上进行贡献，可以自动完成 CLA 签署。",
-    "gettingStartedStep3": "阅读详细<guide>贡献指南</guide>，了解：",
-    "gettingStartedStep3Items": [
+    "gettingStartedReadGuide": "阅读详细<guide>贡献指南</guide>，了解：",
+    "gettingStartedGuideItems": [
       "社区协作流程",
       "代码贡献指南",
       "生态组件适配流程",
       "测试和文档要求"
     ],
-    "gettingStartedStep4": "选择感兴趣的方向，找到要处理的 Issue",
-    "gettingStartedStep5": "提交你的第一个 PR，加入社区！",
+    "gettingStartedFindIssue": "选择感兴趣的方向，找到要处理的 Issue",
+    "gettingStartedOpenPR": "提交你的第一个拉取请求（PR）",
+    "claHeading": "签署贡献者许可协议（CLA）",
+    "claIndividual": "在 GitHub 上以个人身份贡献时，请按 PR 中的 CLA 检查提示进入 <signing>IvorySQL CLA 在线签署页面</signing>，使用提交 PR 的 GitHub 账号登录并在线签署。签署后，PR 检查结果会自动更新，协议副本会通过邮件发送给你。",
+    "claCorporate": "企业贡献者请下载并签署<agreement>企业贡献者 CLA</agreement>，将签署后的 PDF 发送至 <email>cla@ivorysql.org</email>。",
+    "claAtomGitNote": "通过 AtomGit 贡献时，按平台提示完成签署。",
+    "claReviewNote": "需要进行 CLA 检查的 PR 须通过检查后才能进入评审。",
     "needHelpHeading": "需要帮助？",
     "needHelpItems": [
       {
