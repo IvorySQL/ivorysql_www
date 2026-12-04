@@ -317,6 +317,8 @@ export default async function ContributionGuidelinesPage({
                     ),
                   })}
                 </p>
+                <p>{t("claAtomGitNote")}</p>
+                <p>{t("claReviewNote")}</p>
                 <a
                   href="/pdf/corporate_cla.pdf"
                   className="group flex items-center gap-3 rounded-lg border border-amber-200/60 bg-white/70 px-4 py-3 text-sm font-medium text-amber-900 transition-colors hover:border-amber-300 hover:bg-white dark:border-amber-800/40 dark:bg-amber-900/30 dark:text-amber-200 dark:hover:border-amber-700 dark:hover:bg-amber-900/50"
@@ -327,8 +329,6 @@ export default async function ContributionGuidelinesPage({
                   <span className="flex-1">{t("claCorporate")}</span>
                   <ArrowRight className="text-muted-foreground size-3.5 transition-transform group-hover:translate-x-0.5" />
                 </a>
-                <p>{t("claAtomGitNote")}</p>
-                <p>{t("claReviewNote")}</p>
               </div>
             </li>
           </ol>
