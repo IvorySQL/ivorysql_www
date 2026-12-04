@@ -126,9 +126,18 @@ const CATEGORY_ICONS: Record<EcosystemCategory["accent"], React.ReactNode> = {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-function ToolChip({ name, desc }: { name: string; desc?: string }) {
+function ToolChip({
+  name,
+  desc,
+  docsLocale,
+}: {
+  name: string;
+  desc?: string;
+  docsLocale: "cn" | "en";
+}) {
   const status = getToolStatus(name);
   const meta = TOOL_META[name];
+  const href = meta?.docPath ? docUrl(docsLocale, meta.docPath) : meta?.url;
   const baseClass = cn(
     "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium",
     CHIP_STYLES[status],
@@ -148,10 +157,10 @@ function ToolChip({ name, desc }: { name: string; desc?: string }) {
     </>
   );
 
-  if (meta?.url) {
+  if (href) {
     return (
       <a
-        href={meta.url}
+        href={href}
         target="_blank"
         rel="noopener noreferrer"
         title={desc}
@@ -173,10 +182,12 @@ function CategoryCard({
   category,
   translation,
   toolMeta,
+  docsLocale,
 }: {
   category: EcosystemCategory;
   translation: CategoryTranslation;
   toolMeta: ToolMetaTranslations;
+  docsLocale: "cn" | "en";
 }) {
   const styles = ACCENT_STYLES[category.accent];
   const icon = CATEGORY_ICONS[category.accent];
@@ -218,6 +229,7 @@ function CategoryCard({
                 key={tool}
                 name={tool}
                 desc={toolMeta[translationKey]?.desc || toolMeta[tool]?.desc}
+                docsLocale={docsLocale}
               />
             );
           })}
@@ -279,6 +291,7 @@ export default async function EcosystemPage({
               category={category}
               translation={categoryTranslations[category.key]}
               toolMeta={toolMetaTranslations}
+              docsLocale={docsLocale}
             />
           ))}
         </div>

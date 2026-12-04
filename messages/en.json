@@ -557,11 +557,11 @@
   },
   "EcosystemPage": {
     "metaTitle": "Ecosystem & Compatibility",
-    "metaDescription": "IvorySQL ecosystem: 55+ tools spanning connectivity, high availability, drivers, monitoring, and data integration — plus domestic CPU/OS compatibility certificates.",
+    "metaDescription": "Explore the IvorySQL ecosystem, including real-time analytics, full-text search, monitoring, data integration, and CPU and OS compatibility.",
     "ogTitle": "IvorySQL Ecosystem & Compatibility",
-    "ogDescription": "55+ tools for every layer of your stack, and certified compatible with major domestic CPUs (Kunpeng, Loongson, Phytium…) and operating systems (Kylin, UOS, openEuler…).",
+    "ogDescription": "Explore IvorySQL tools and extensions, plus compatibility certifications for major domestic CPUs and operating systems.",
     "heading": "Ecosystem & Tools",
-    "subheading": "The community provides a rich ecosystem of tools, including client tools, high availability tools, cloud-native tools, monitoring and operations tools, backup and recovery tools, and geospatial tools.",
+    "subheading": "Explore IvorySQL tools and extensions for connectivity, high availability, monitoring, real-time analytics, full-text search, and more.",
     "domesticCompatTitle": "Domestic Compatibility & Certification",
     "domesticCompatDescription": "Certified compatible with major domestic CPUs and operating systems for secure, controllable deployments.",
     "browseDocsLink": "Browse the full ecosystem docs",
@@ -736,6 +736,84 @@
       },
       "Docker Swarm": {
         "desc": "Native Docker clustering for deploying IvorySQL in a replicated, highly available setup."
+      },
+      "ivy_duckdb": {
+        "desc": "Runs analytical queries on IvorySQL row-store tables using DuckDB."
+      },
+      "ivy_mooncake": {
+        "desc": "Creates Iceberg columnstore mirrors of IvorySQL tables for real-time analytics."
+      },
+      "ivy_moonlink": {
+        "desc": "Replicates table changes and maintains Iceberg columnstore mirrors."
+      },
+      "pgaudit": {
+        "desc": "Records detailed session and object audit logs."
+      },
+      "pg_bigm": {
+        "desc": "Uses bigram indexes to accelerate substring searches."
+      },
+      "pg_curl": {
+        "desc": "Uses libcurl to transfer data over network protocols from SQL."
+      },
+      "PgDog": {
+        "desc": "PostgreSQL proxy for connection pooling, load balancing, and sharding."
+      },
+      "pg_hint_plan": {
+        "desc": "Uses hints in SQL comments to guide the query planner."
+      },
+      "pg_jieba": {
+        "desc": "Adds Jieba Chinese word segmentation for full-text search."
+      },
+      "pg_partman": {
+        "desc": "Automates the creation and maintenance of table partitions."
+      },
+      "pg_profile": {
+        "desc": "Builds historical workload reports from sampled database statistics."
+      },
+      "pg_readonly": {
+        "desc": "Puts the database cluster into read-only mode."
+      },
+      "pg_repack": {
+        "desc": "Reorganizes tables and indexes online to reclaim space."
+      },
+      "PGroonga": {
+        "desc": "Provides fast multilingual full-text search with Groonga indexes."
+      },
+      "pg_show_plans": {
+        "desc": "Displays execution plans for currently running queries."
+      },
+      "pgsql-http": {
+        "desc": "Sends HTTP requests directly from SQL."
+      },
+      "pg_stat_monitor": {
+        "desc": "Collects query performance metrics, including latency distributions."
+      },
+      "pg_textsearch": {
+        "desc": "Provides full-text search with BM25 relevance ranking."
+      },
+      "pg_track_settings": {
+        "desc": "Tracks changes to database configuration settings."
+      },
+      "pgtt": {
+        "desc": "Adds Oracle-style global temporary tables."
+      },
+      "plpgsql_check": {
+        "desc": "Checks PL/pgSQL routines for errors and potential problems."
+      },
+      "redis_fdw": {
+        "desc": "Exposes Redis data as foreign tables that can be queried with SQL."
+      },
+      "set_user": {
+        "desc": "Provides controlled role switching with audit logging."
+      },
+      "system_stats": {
+        "desc": "Exposes operating-system metrics through SQL functions."
+      },
+      "wal2json": {
+        "desc": "Outputs logical decoding changes as JSON for change data capture."
+      },
+      "zhparser": {
+        "desc": "Adds Chinese word segmentation for full-text search."
       }
     },
     "categories": {
@@ -762,6 +840,18 @@
       "aiGeo": {
         "title": "AI, Geo & Multi-Model",
         "desc": "Vector search, time-series, geospatial & graph extensions"
+      },
+      "realtimeAnalytics": {
+        "title": "Real-time Query Analytics",
+        "desc": "DuckDB query execution and continuously synchronized Iceberg mirrors"
+      },
+      "fullTextSearch": {
+        "title": "Full-text Search",
+        "desc": "Text indexing, relevance ranking, and multilingual tokenization"
+      },
+      "securityAudit": {
+        "title": "Security & Auditing",
+        "desc": "Audit logging, read-only controls, and role switching"
       }
     },
     "platformFooters": [
