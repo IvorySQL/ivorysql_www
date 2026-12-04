@@ -305,7 +305,10 @@ export default async function EcosystemPage({
         {/* Docs link */}
         <div className="mt-10 text-center">
           <a
-            href={docUrl(docsLocale, "cpu_arch_adp")}
+            href={docUrl(
+              docsLocale,
+              "cpu_os_adaptation/cpu_architecture_adaptation",
+            )}
             target="_blank"
             rel="noopener noreferrer"
             className="text-primary hover:text-primary/80 inline-flex items-center gap-1.5 text-sm font-medium transition-colors"

@@ -14,10 +14,10 @@ export type HistoricalVersion = {
 
 export const CURRENT_VERSIONS: CurrentVersion[] = [
   {
-    date: "Sep 18, 2026",
-    version: "IvorySQL 5.6 STABLE",
-    url: "https://docs.ivorysql.org/en/ivorysql-doc/v5.6/1.html",
-    pg: "PostgreSQL 18.6",
+    date: "Dec 4, 2026",
+    version: "IvorySQL 6.0 STABLE",
+    url: "https://docs.ivorysql.org/en/ivorysql-doc/v6.0/release_notes.html",
+    pg: "PostgreSQL 19.0",
     highlight: true,
   },
   {
@@ -30,6 +30,11 @@ export const CURRENT_VERSIONS: CurrentVersion[] = [
 ];
 
 export const HISTORICAL_VERSIONS: HistoricalVersion[] = [
+  {
+    date: "Sep 18, 2026",
+    version: "IvorySQL 5.6 STABLE",
+    url: "https://docs.ivorysql.org/en/ivorysql-doc/v5.6/1.html",
+  },
   {
     date: "Jun 17, 2026",
     version: "IvorySQL 5.4 STABLE",

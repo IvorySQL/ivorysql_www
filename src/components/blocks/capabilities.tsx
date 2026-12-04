@@ -42,8 +42,8 @@ WHERE active = TRUE;`,
     id: "oracle",
     icon: Code2,
     hex: "#f59e0b",
-    docsUrl: docUrl("en", "7.3"),
-    docPath: "7.3",
+    docsUrl: docUrl("en", "compatibility_features_design/case_conversion"),
+    docPath: "compatibility_features_design/case_conversion",
     code: `CREATE OR REPLACE PROCEDURE proc_example(
   p_id IN NUMBER
 ) IS
@@ -62,8 +62,8 @@ END;
     id: "ecosystem",
     icon: Blocks,
     hex: "#10b981",
-    docsUrl: docUrl("en", "cpu_arch_adp"),
-    docPath: "cpu_arch_adp",
+    docsUrl: docUrl("en", "cpu_os_adaptation/cpu_architecture_adaptation"),
+    docPath: "cpu_os_adaptation/cpu_architecture_adaptation",
     code: `-- Enable extensions in minutes
 CREATE EXTENSION postgis;
 CREATE EXTENSION pgroonga;
@@ -83,8 +83,8 @@ WHERE ST_DWithin(
     id: "cloud-native",
     icon: Cloud,
     hex: "#06b6d4",
-    docsUrl: docUrl("en", "4.6.1"),
-    docPath: "4.6.1",
+    docsUrl: docUrl("en", "containerization/k8s_deployment"),
+    docPath: "containerization/k8s_deployment",
     code: `# Docker Compose
 $ docker compose up -d
 [+] Running 3/3

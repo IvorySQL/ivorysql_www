@@ -108,8 +108,8 @@ type NavItem = {
 const PRODUCTS_DEF: NavItemDef[] = [
   {
     key: "oracleCompat",
-    href: docUrl("en", "7.3"),
-    docPath: "7.3",
+    href: docUrl("en", "compatibility_features_design/case_conversion"),
+    docPath: "compatibility_features_design/case_conversion",
     icon: <Database className="size-5" />,
   },
   {
@@ -119,8 +119,8 @@ const PRODUCTS_DEF: NavItemDef[] = [
   },
   {
     key: "cloudNative",
-    href: docUrl("en", "4.6.1"),
-    docPath: "4.6.1",
+    href: docUrl("en", "containerization/k8s_deployment"),
+    docPath: "containerization/k8s_deployment",
     icon: <Cloud className="size-5" />,
   },
 ];
@@ -220,8 +220,8 @@ const RESOURCE_GROUPS_DEF: { groupKey: string; items: NavItemDef[] }[] = [
       },
       {
         key: "installation",
-        href: docUrl("en", "3.1"),
-        docPath: "3.1",
+        href: docUrl("en", "installation_guide"),
+        docPath: "installation_guide",
         icon: <Package className="size-4" />,
       },
       {

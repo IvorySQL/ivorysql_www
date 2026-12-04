@@ -380,12 +380,12 @@
       "pg-kernel": {
         "label": "PG 内核",
         "tagline": "与每个 PostgreSQL 版本同步演进",
-        "description": "IvorySQL 紧跟 PostgreSQL 内核的发展步伐，与每个上游版本同步发布新版本。当前版本基于 PostgreSQL 18 内核构建，引入了异步 I/O 与 Skip Scan，带来显著的性能提升。",
+        "description": "IvorySQL 6.0 基于 PostgreSQL 19.0 内核。REPACK (CONCURRENTLY) 可在持续读写的同时重组表并回收磁盘空间，逻辑复制现已支持同步序列值。",
         "points": [
           "完整的 SQL 兼容性与 ACID 事务",
           "原生流复制与时间点恢复(PITR)",
-          "异步 I/O 提升存储吞吐量",
-          "Skip Scan 加速多列索引查询"
+          "使用 REPACK 并发重组表",
+          "逻辑复制支持序列值"
         ]
       },
       "oracle": {
@@ -495,35 +495,47 @@
     "badge": "开发者",
     "heading": "欢迎来到 IvorySQL 开发者版块",
     "intro": "IvorySQL 是一个非商业性的全志愿者开源软件项目，因此开发过程中并没有正式的功能需求列表。我们鼓励开发者探索自己感兴趣的主题，同时也确保所有提交到 IvorySQL 的新功能都经过我们社区贡献者和提交者的严格审核。",
-    "minorReleasesHeading": "小版本发布",
+    "releaseScheduleHeading": "版本发布计划",
     "minorReleasesDescription": "IvorySQL 项目旨在按照预定计划，每个季度发布一个小版本。如果因重要的错误修复或安全问题需要发布额外版本，则可能会在这些日期之间增加发布。因此，该列表应被视为最低发布频率。IvorySQL 紧跟 PostgreSQL 发布计划，每个季度都会发布一个最新内核的小版本。",
-    "minorReleasesScheduleIntro": "今年的版本发布情况如下：",
+    "minorReleasesScheduleIntro": "近期发布记录与下一版本计划如下：",
     "releases": [
       {
-        "quarter": "第一季度",
+        "quarter": "2026 年第一季度",
         "version": "v5.3",
-        "kernel": "PG 内核 18.3"
+        "kernel": "PG 内核 18.3",
+        "released": true
       },
       {
-        "quarter": "第二季度",
+        "quarter": "2026 年第二季度",
         "version": "v5.4",
-        "kernel": "PG 内核 18.4"
+        "kernel": "PG 内核 18.4",
+        "released": true
       },
       {
-        "quarter": "第三季度",
+        "quarter": "2026 年第三季度",
         "version": "v5.6",
-        "kernel": "PG 内核 18.6"
+        "kernel": "PG 内核 18.6",
+        "released": true
       },
       {
-        "quarter": "第四季度",
-        "version": "v5.7",
-        "kernel": "PG 内核 18.7"
+        "quarter": "2026 年第四季度",
+        "version": "v6.0",
+        "kernel": "PG 内核 19.0",
+        "released": true
+      },
+      {
+        "quarter": "2027 年第一季度",
+        "version": "v6.1",
+        "kernel": "PG 内核 19.1",
+        "released": false
       }
     ],
-    "releaseLabel": "发布 {version}",
-    "nextMajorHeading": "下一次主版本发布",
-    "nextMajorDescription": "IvorySQL 的下一个主版本计划为 v6.0，预计于 2026 年第四季度发布。IvorySQL v6.0 的开发计划可以前往 GitHub 的 Project 页面查看。",
-    "v6Schedule": "预计于 2026 年第四季度发布",
+    "releaseLabel": "IvorySQL {version}",
+    "released": "已发布",
+    "planned": "计划中",
+    "nextReleaseHeading": "当前开发进展",
+    "nextReleaseDescription": "IvorySQL 6.0 发布后，6.x 系列的下一版本是 v6.1。可在 GitHub 项目看板查看开发进度。",
+    "nextReleaseSchedule": "暂定于 2027 年第一季度发布，跟进 PostgreSQL 19.1。",
     "githubProjectPage": "GitHub Project 页面",
     "previousFeaturesHeading": "以往版本已实现的兼容特性",
     "previousFeaturesDescription": "以往版本已经实现的 Oracle 兼容特性，可以查看 IvorySQL 文档中心的 Oracle 兼容功能列表。",
