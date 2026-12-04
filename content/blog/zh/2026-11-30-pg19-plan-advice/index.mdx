@@ -1,0 +1,598 @@
+---
+slug: "pg19-plan-advice"
+title: "PG 19 的计划建议：标着 matched，计划可能已经变了"
+date: "2026-11-30"
+author: "尚雷"
+category: "PostgreSQL"
+image: "/images/blog/covers/pg19-plan-advice.webp"
+tags: ["PostgreSQL 19", "Query Optimization", "IvorySQL 5.6"]
+description: "通过 pg_plan_advice 与 pg_stash_advice 实测，理解 matched 反馈、执行计划漂移和持久化约束，并验证 IvorySQL 5.6 的可用性。"
+---
+
+**在 PG 19.0 上实测 `pg_plan_advice`｜附 IvorySQL 5.6 可用性验证**
+
+> **导读**
+>
+> PostgreSQL 19 带进来一个不起眼的模块：`pg_plan_advice`。它让 DBA 第一次可以在不改 SQL、不装第三方扩展的前提下，把优化器的关键决策按语句、持久化、带反馈地约束住。这件事 Oracle 的 DBA 在 11g 就用上了，叫 SQL Plan Baseline。
+>
+> 本文把它在 PG 19.0 上逐组跑了一遍，重点回答三个问题：它和 hint 的本质差别在哪、一条建议标着 `matched` 到底意味着什么、以及 IvorySQL 用户什么时候能用上。
+
+---
+
+## 一、计划漂移是慢性病，两边开的药不一样
+
+一条 SQL 跑了半年都好好的，某天开始慢十倍。SQL 文本没改，索引没动，变的只是统计信息、或者数据分布、或者一个参数。执行计划换了，而且没人知道它是什么时候换的。
+
+这类问题的麻烦在于它不可见。慢查询日志只说明慢，不说明上一次用的是什么计划。等 DBA 发现，业务已经在投诉了。
+
+Oracle 的解法是 SQL Plan Baseline，11g 就有了。思路很直接：把一条 SQL 认为好的那几个计划**存成对象**，之后优化器只在这些对象里挑。新算出来的计划如果想上位，得先被"接受"（evolve），否则只能挂着当备选。存储位置、接受策略、演化流程，都是数据库自己管的。
+
+PostgreSQL 这边长期没有对应的东西。要固定计划，只有 `pg_hint_plan` 这类扩展：在 SQL 注释里写 `/*+ IndexScan(t idx) */`，让扩展去改优化器的判断。
+
+需要先把 `pg_hint_plan` 的能力说准，否则这个对比容易失之偏颇。它本身也提供了两条绕开上述限制的通路：
+
+- **Hint Table**：把 hint 连同 `query_id` 存进 `hint_plan.hints` 表，按查询 ID 匹配，`compute_query_id` 打开即可。这样 hint 不必写在 SQL 文本里，改 hint 也不用改 SQL、走发布流程。表里的 hint 优先级高于注释里的。要用它得先打开 `pg_hint_plan.enable_hint_table`（默认 `off`）。
+- **调试反馈**：`pg_hint_plan.debug_print`（`off`/`on`/`detailed`/`verbose`）配合 `message_level` 可以把 hint 的解析和应用情况打到日志，`parse_messages` 控制解析错误的输出级别。所以"hint 有没有生效完全看不见"并不准确，只是这套反馈要主动开、且走日志，不像下面要讲的 plan advice 那样直接在 `EXPLAIN` 里给出逐条状态标注。
+
+剩下的差异才是需要正视的：
+
+- 一条 SQL 在注释里只能写一套 hint；Hint Table 虽然能按 `query_id` + `application_name` 区分，但本质仍是"给这个查询 ID 配一条固定 hint"，做不到像 SQL Plan Baseline 那样挂多个计划再演化选择
+- hint 的语法和可用 hint 名跟着扩展版本走，大版本升级要重新验证
+- 反馈能力需要额外配置（开 Hint Table、开 `debug_print`、看日志），默认路径下确实"看不见"
+
+PG 19 给的是另一种东西。它不叫 hint，叫 plan advice——计划**建议**。
+
+---
+
+## 二、它不是注释里的 hint：约束写在外面，还能读回来
+
+先把装法说清楚，这里有个容易卡住的地方。
+
+`pg_plan_advice` **不是扩展**，它是模块。`pg_available_extensions` 里查不到它，`CREATE EXTENSION pg_plan_advice` 会失败。它在库目录里只有一个 `.so`：
+
+```
+$ docker exec pg19 ls /usr/lib/postgresql/19/lib | grep -i advice
+pg_plan_advice.so
+pg_stash_advice.so
+```
+
+加载方式二选一：`LOAD 'pg_plan_advice'`（当前会话），或者写进 `shared_preload_libraries`（全局）。而 `pg_stash_advice` 才是扩展，要 `CREATE EXTENSION`。两者不是一回事，后面第五节会用到这个区别。
+
+加载之后，`EXPLAIN` 多了一个选项：`PLAN_ADVICE`。它不改变计划，只是把优化器为这条查询做的决策**翻译成一句话**输出出来：
+
+```
+pg19=# EXPLAIN (COSTS OFF, PLAN_ADVICE)
+        SELECT * FROM join_fact f JOIN join_dim d ON f.dim_id = d.id
+         WHERE f.v < 300;
+                    QUERY PLAN
+--------------------------------------------------
+ Hash Join
+   Hash Cond: (f.dim_id = d.id)
+   ->  Gather
+         Workers Planned: 1
+         ->  Parallel Seq Scan on join_fact f
+               Filter: (v < 300)
+   ->  Hash
+         ->  Seq Scan on join_dim d
+ Generated Plan Advice:
+   JOIN_ORDER(f d)
+   HASH_JOIN(d)
+   SEQ_SCAN(f d)
+   GATHER(f)
+   NO_GATHER(d)
+```
+
+![图 1](/images/blog/pg19-plan-advice/figp-01.png)
+
+> 【图 1】`EXPLAIN (COSTS OFF, PLAN_ADVICE)` 在 PG 19.0 真实终端（MobaXterm → 192.168.3.110）上的输出：优化器把五个决策（含哪张表并行）写了下来
+
+读懂这五行，就懂了这套东西的设计：
+
+| 建议 | 含义 |
+|---|---|
+| `JOIN_ORDER(f d)` | `f` 作为驱动表，第一个连接的是 `d` |
+| `HASH_JOIN(d)` | `d` 出现在 hash join 的内侧 |
+| `SEQ_SCAN(f d)` | 两张表都走顺序扫描 |
+| `GATHER(f)` | 在 `f` 之上放一个 Gather，即并行扫描 |
+| `NO_GATHER(d)` | `d` 之上不放 Gather |
+
+注意最后两行。官方文档的示例里没有并行，标签只有 `JOIN_ORDER`、`HASH_JOIN`、`SEQ_SCAN`、`NO_GATHER` 四种；本文这条查询走了并行，于是多出 `GATHER` 这一种。这说明一件事：**建议串记录的是优化器实际做过的每一个决策，连"哪张表并行、哪张表不并行"都记下来了。**
+
+它是一份完整快照，不是摘要。
+
+上面五行只用到其中五种标签。完整清单有 20 个，按类别列在下面——扫一眼就知道这套东西能控制的范围：
+
+| 类别 | 标签 |
+|---|---|
+| 扫描方式 | `SEQ_SCAN`、`TID_SCAN`、`INDEX_SCAN`、`INDEX_ONLY_SCAN`、`FOREIGN_JOIN`、`BITMAP_HEAP_SCAN`、`DO_NOT_SCAN` |
+| 连接顺序 | `JOIN_ORDER` |
+| 连接方法 | `HASH_JOIN`、`MERGE_JOIN_PLAIN`、`MERGE_JOIN_MATERIALIZE`、`NESTED_LOOP_PLAIN`、`NESTED_LOOP_MATERIALIZE`、`NESTED_LOOP_MEMOIZE` |
+| 分区连接 | `PARTITIONWISE` |
+| 半连接唯一性 | `SEMIJOIN_UNIQUE`、`SEMIJOIN_NON_UNIQUE` |
+| 并行 | `GATHER`、`GATHER_MERGE`、`NO_GATHER` |
+
+把这份快照反过来灌回去，就变成了约束：
+
+```sql
+SET pg_plan_advice.advice = 'JOIN_ORDER(f d)';
+```
+
+实际用的时候不必把整串抄回去。这段输出的价值在于呈现优化器做了哪些决策，只需挑其中一两项写成约束，剩下的留空，留空的部分优化器照常自主决策。挑哪一项效果差别很大，第三节会看到。
+
+---
+
+## 三、五组实测：约束住之后会发生什么
+
+环境是同一台机器上的三个容器，全部官方镜像：
+
+| 实例 | 端口 | 镜像 | 内核 |
+|---|---|---|---|
+| `pg18` | 5434 | `postgres:18` | 18.7 |
+| `pg19` | 5433 | `postgres:19` | 19.0 |
+| `ivorysql` | 5432 / 1521 | `ivorysql:5.6-ubi8` | 18.6 |
+
+测试表两张：`join_fact`（30 万行，`dim_id` 上无索引）、`join_dim`（200 行，主键）。表名和查询沿用官方文档 Getting Started 的示例，便于和文档逐行对照；数据量我放大到 30 万行，让代价差异足够显著。
+
+3.1 会用两个查询跑同一组建议：带 `WHERE f.v < 300` 的（299 行结果）和不带 `WHERE` 的全表关联（30 万行结果）。两者只差一个过滤条件，结论却差得很远，这是本节最值得看的地方。
+
+### 3.1 只改连接顺序：计划变了，慢不慢看数据量
+
+```sql
+LOAD 'pg_plan_advice';  -- 环境已预加载，这里保留只为演示单会话用法
+SET pg_plan_advice.advice = 'JOIN_ORDER(d f)';
+EXPLAIN (COSTS OFF) SELECT * FROM join_fact f JOIN join_dim d
+  ON f.dim_id = d.id WHERE f.v < 300;
+```
+
+```
+ Merge Join
+   Merge Cond: (d.id = f.dim_id)
+   ->  Sort
+         Sort Key: d.id
+         ->  Seq Scan on join_dim d
+   ->  Sort
+         Sort Key: f.dim_id
+         ->  Gather
+               Workers Planned: 1
+               ->  Parallel Seq Scan on join_fact f
+                     Filter: (v < 300)
+ Supplied Plan Advice:
+   JOIN_ORDER(d f) /* matched */
+```
+
+![图 2](/images/blog/pg19-plan-advice/figp-02.png)
+
+> 【图 2】真实终端执行：把连接顺序约束成 `d` 驱动，计划从 Hash Join 变成 Merge Join，两侧各多一个 Sort，建议仍然标 `matched`
+
+建议被接受了，标着 `matched`，计划却完全换了形状：原来的 Hash Join 没了，换成 Merge Join，两侧各加一个 Sort。
+
+按通常的读法，这已经是一份更差的计划：凭空多出两个排序节点。但把执行时间量出来，结论和直觉相反。下面两张表分别对应 `WHERE f.v < 300` 和全表关联两个查询，各自只和自己比，这两组查询的量级差三个数量级，跨组比没有意义。
+
+**查询一：`WHERE f.v < 300`（299 行结果）**
+
+| 建议 | 估算成本 | 执行时间（三次中位数，同机同查询） |
+|---|---|---|
+| 无 | 4863.20 | 11.5 ms（基线） |
+| `JOIN_ORDER(d f)` | 4883.64 | 10.5 ms（≈1.0×，差异在噪声内） |
+
+**查询二：全表关联（30 万行结果）**
+
+| 建议 | 估算成本 | 执行时间（三次中位数，同机同查询） |
+|---|---|---|
+| 无 | 5433.69 | 55.5 ms（基线） |
+| `JOIN_ORDER(d f)` | 14753.50 | 79.6 ms（≈1.4×） |
+
+查询一：成本只涨 0.4%，执行时间还在同一水平（10.5 vs 11.5 ms，差在毫秒噪声里）。**计划形状全变了，性能几乎没动。**
+
+查询二：同一张表、同一个建议，只是把 `WHERE` 去掉，成本涨 171%，执行时间多约 40%。执行时间随机器与负载而变，这里只比同机同查询的倍数，不比绝对值。
+
+差别出在这条建议到底锁住了什么。
+
+`JOIN_ORDER(f d)` 是优化器原本的选择：`f` 在外侧，`d` 只有 200 行，拿它建哈希表几乎不要钱。写成 `JOIN_ORDER(d f)` 之后，驱动表换成 `d`，`f` 就被锁在内侧，也就是 build 侧或排序侧，具体是建哈希还是排序，取决于走 Hash Join 还是 Merge Join。30 万行建哈希，或者 30 万行排序，哪个都不便宜。因为 `dim_id` 上没有索引，所以也不存在"Nested Loop + 内层索引"这条更省的路可走。
+
+`WHERE f.v < 300` 之所以让代价消失，是因为过滤之后只有 299 行真正进 join。排序 299 行和哈希 200 行，都在毫秒以下。**不是约束没有代价，是代价被过滤条件吞掉了。**
+
+顺带解释一下这个 Merge Join 是怎么来的。在 299 行这个量级上，Merge Join 估算 4883.64，Hash Join 估算 4934.33，前者便宜 1%。优化器是算过账才选它的，不是被迫，是这两个方案本来就在误差范围内，谁略便宜选谁。
+
+这正是 advice 最难验证的地方：在开发库的小结果集上试一遍，它看起来毫无影响；上线跑全量，同一句建议的成本就翻到接近三倍。
+
+还有一层更容易忽略。全表那次，`JOIN_ORDER(d f)` 的计划又变回了 Hash Join：
+
+```
+ Hash Join
+   Hash Cond: (d.id = f.dim_id)
+   ->  Seq Scan on join_dim d
+   ->  Hash
+         ->  Seq Scan on join_fact f
+ Supplied Plan Advice:
+   JOIN_ORDER(d f) /* matched */
+```
+
+不是 Merge Join 了。30 万行排序太贵，优化器在"顺序已被锁死"的前提下，自己改用了哈希。
+
+**建议锁住的是顺序，不是方法。** 以为固定了一份计划，其实只固定了它的一半——另一半仍随成本估算浮动。
+
+### 3.2 改连接方法，会连带改掉连接顺序
+
+同一件事换个说法：不指定顺序，只指定"让 `f` 做哈希表的内侧"。
+
+```sql
+SET pg_plan_advice.advice = 'HASH_JOIN(f)';
+```
+
+```
+ Hash Join
+   Hash Cond: (d.id = f.dim_id)
+   ->  Seq Scan on join_dim d
+   ->  Hash
+         ->  Gather
+               Workers Planned: 1
+               ->  Parallel Seq Scan on join_fact f
+                     Filter: (v < 300)
+ Supplied Plan Advice:
+   HASH_JOIN(f) /* matched */
+```
+
+计划确实变成了 `d` 驱动、`f` 建哈希表。注意 `Hash Cond` 的顺序也倒过来了：`(d.id = f.dim_id)`，外侧是 `d`。
+
+这一组和 3.1 对照着看很有意思：**同样想让 `d` 驱动，3.1 用顺序约束，得到 Merge Join；3.2 用方法约束，得到干净的 Hash Join + 并行。**
+
+但把数据量放到全表，两者的差别就消失了。`JOIN_ORDER(d f)` 和 `HASH_JOIN(f)` 给出同一个计划，估算成本都是 `14753.50`，一位不差。原因在于：只有当候选集里最优的那个恰好是 Hash Join 时，两条约束才收敛到同一个计划。两者允许的候选集并不相同，`HASH_JOIN(f)` 把 Merge 排除了，`JOIN_ORDER(d f)` 没有。
+
+所以 3.1 那个 Merge Join 不是"顺序约束的必然产物"，而是"299 行时排序恰好更便宜"的偶然结果。**同一句建议产出的计划，会随数据量改变。**
+
+约束的表达方式不同，优化器能腾挪的候选集就不同。这是这套机制最需要理解的一点：它不是"下命令"，是"划范围"，不同的划法圈出的候选集大小不同，只有当圈内最优解碰巧一致时，结果才一样。
+
+### 3.3 禁掉并行，立刻见效
+
+```sql
+SET pg_plan_advice.advice = 'NO_GATHER(f d)';
+```
+
+```
+ Hash Join
+   Hash Cond: (f.dim_id = d.id)
+   ->  Seq Scan on join_fact f
+         Filter: (v < 300)
+   ->  Hash
+         ->  Seq Scan on join_dim d
+ Supplied Plan Advice:
+   NO_GATHER(f) /* matched */
+   NO_GATHER(d) /* matched */
+```
+
+Gather 节点消失，计划退回单进程。这一条在执行计划里一眼可见，也是四组里最直观的。
+
+### 3.4 制造冲突：它不报错，只把失败写在计划里
+
+给两条互相矛盾的约束：既要求 `f` 走顺序扫描，又要求 `f` 不出现在最终计划里：
+
+```sql
+SET pg_plan_advice.advice = 'SEQ_SCAN(f) DO_NOT_SCAN(f)';
+```
+
+```
+ Hash Join
+   Hash Cond: (f.dim_id = d.id)
+   ->  Gather
+         Workers Planned: 1
+         ->  Parallel Seq Scan on join_fact f
+               Filter: (v < 300)
+   ->  Hash
+         ->  Seq Scan on join_dim d
+ Supplied Plan Advice:
+   SEQ_SCAN(f) /* matched, conflicting */
+   DO_NOT_SCAN(f) /* matched, conflicting, failed */
+```
+
+![图 3](/images/blog/pg19-plan-advice/figp-03.png)
+
+> 【图 3】真实终端执行：两条互斥的建议，一条标 `conflicting`，另一条再叠一个 `failed`，查询照常规划执行，没有任何报错
+
+没有报错，没有中断，查询照常规划、照常执行。矛盾被降级成两行注释：一条标 `conflicting`，另一条在冲突之外再标一个 `failed`。
+
+这就是它和 hint 最不一样的地方。**hint 冲突要么静默失效、要么直接报错；plan advice 把冲突写进执行计划里，只要去看 `EXPLAIN` 就能看见。**
+
+"只要去看"这四个字是前提，不是修辞。下面两种失败都不会主动报出来。
+
+### 3.5 同一条 SQL、同一条 advice，只改数据分布：计划漂移了
+
+前面四组都是"SQL 固定、advice 变"，回答的是"约束会带来什么"。但那句"标着 `matched`，计划可能已经变了"，还得用另一组实验才说得清：**SQL 一个字不动，advice 一个字不动，只让数据分布和统计信息变化，计划会不会漂移。**
+
+这件事最贴近真实事故：一条 SQL 上线时跑得好好的，没人改过它，advice 也还挂在那里，某天数据长歪了，计划自己换了。
+
+实验在 `drift_test` 库用同样 30 万行的 `join_fact` / `join_dim` 做，避免污染前面几节的基线。固定的 SQL 始终带 `WHERE f.v < 300`，固定的 advice 用两条分别测：`NO_GATHER(f d)` 和 `JOIN_ORDER(f d)`。唯一变量是 `v` 的分布——`v < 300` 的命中行数：
+
+```sql
+-- 阶段 A：初始，v<300 命中 299 行
+-- 阶段 B：把 20 万行的 v 改成 1，重新 ANALYZE，v<300 命中 200000 行
+UPDATE join_fact SET v = 1 WHERE id <= 200000;
+ANALYZE join_fact;
+```
+
+结果如下。SQL 与 advice 在 A、B 两阶段完全相同，只有数据分布变了：
+
+| advice（两阶段都标 `matched`） | 阶段 A：`v<300`=299 行 | 阶段 B：`v<300`=20 万行 |
+|---|---|---|
+| `NO_GATHER(f d)` | Nested Loop + Index Scan；advice：`NO_GATHER(f) /* matched */`、`NO_GATHER(d) /* matched */` | Hash Join + Seq Scan；advice 两行仍 `matched` |
+| `JOIN_ORDER(f d)` | Hash Join + **Gather 并行**（`Workers Planned: 2`）；advice：`JOIN_ORDER(f d) /* matched */` | Hash Join + **串行 Seq Scan**（无 Gather）；advice 仍 `matched` |
+
+阶段 A，`NO_GATHER(f d)` 的计划：
+
+```
+ Nested Loop
+   ->  Seq Scan on join_fact f
+         Filter: (v < 300)
+   ->  Index Scan using join_dim_pkey on join_dim d
+         Index Cond: (id = f.dim_id)
+ Supplied Plan Advice:
+   NO_GATHER(f) /* matched */
+   NO_GATHER(d) /* matched */
+```
+
+阶段 B，同一条 SQL、同一条 advice：
+
+```
+ Hash Join
+   Hash Cond: (f.dim_id = d.id)
+   ->  Seq Scan on join_fact f
+         Filter: (v < 300)
+   ->  Hash
+         ->  Seq Scan on join_dim d
+ Supplied Plan Advice:
+   NO_GATHER(f) /* matched */
+   NO_GATHER(d) /* matched */
+```
+
+`NO_GATHER(f d)` 只约束"不要并行"，两次计划都没有 Gather，所以两阶段都如实标 `matched`。**但连接方法从 Nested Loop 换成了 Hash Join**——约束覆盖不到的部分，优化器照常跟着数据分布重新算。
+
+`JOIN_ORDER(f d)` 更直接：两个阶段的 `Supplied Plan Advice` 都是 `JOIN_ORDER(f d) /* matched */`，可阶段 A 带 `Gather` 并行、阶段 B 是纯串行 Seq Scan。顺序约束守住了，并行度却随数据量翻转。
+
+这就是标题那句话的实证：**`matched` 说的是"这次规划里，我提的约束都被遵守了"，不是"计划和上次一样"。** 数据分布一变，优化器在约束允许的范围内重新挑，挑出来的东西可以和上次完全不同，而反馈依旧一片 `matched`。所以判断计划是否漂移，不能只看 advice 的反馈状态，得把执行计划本身纳入监控——这正是 plan advice 比 hint 进步的地方（反馈可读），却也是它不能替代计划基线的原因（反馈只反映约束，不反映稳定性）。
+
+---
+
+## 四、六种反馈，不是"生效 / 不生效"
+
+把前面的实测合起来看，反馈状态的完整清单是这样的：
+
+| 状态 | 含义 | 什么时候出现 |
+|---|---|---|
+| `matched` | 目标都观察到了，建议被执行 | 正常情况 |
+| `partially matched` | 观察到部分目标，或目标没同时出现 | 连接顺序本身非法（文档示例，未实测）、别名根本不存在（本文实测） |
+| `not matched` | 目标一个都没观察到 | 建议和查询对不上 |
+| `inapplicable` | 标签用不了 | 请求不存在的索引（本文实测）、对非半连接用半连接建议（文档示例，未实测） |
+| `conflicting` | 两条建议要求互斥行为 | 本文 3.4 |
+| `failed` | 最终计划没遵守这条建议 | 只出现在同时标了 `matched` 的条目上 |
+
+每个条目必居 `matched`、`partially matched`、`not matched` 三者之一，另外三个是附加标记。`HASH_JOIN(f d)` 这种多目标写法，在反馈里会被拆成 `HASH_JOIN(f)` 和 `HASH_JOIN(d)` 两行分别显示；`JOIN_ORDER(f d)` 作为整体不拆。
+
+再补一个实测。指定一个根本不存在的索引：
+
+```sql
+SET pg_plan_advice.advice = 'INDEX_SCAN(f no_such_idx)';
+```
+
+```
+ Supplied Plan Advice:
+   INDEX_SCAN(f no_such_idx) /* matched, inapplicable, failed */
+```
+
+三个标记叠在一起：目标找到了（`matched`），标签用不上（`inapplicable`），最终计划没遵守（`failed`）。和 3.4 一样，它不报错。
+
+还有一种失败，比上面两种更容易被忽略。官方文档在 How It Works 里用三表查询举过这个例子：`JOIN_ORDER(x f d)` 里的 `x` 是拼错的别名，结果同样是 Nested Loop、`Disabled: true`、`partially matched`，还补了一句"通常比不给建议更糟"。这里把它缩成两表复现一遍，重点补测文档没展开的一点：`feedback_warnings` 默认关着，应用侧完全无感。把表别名拼错：
+
+```sql
+SET pg_plan_advice.advice = 'JOIN_ORDER(x f)';
+EXPLAIN (COSTS OFF) SELECT * FROM join_fact f JOIN join_dim d
+  ON f.dim_id = d.id WHERE f.v < 300;
+```
+
+```
+ Gather
+   Workers Planned: 1
+   ->  Nested Loop
+         Disabled: true
+         ->  Parallel Seq Scan on join_fact f
+               Filter: (v < 300)
+         ->  Index Scan using join_dim_pkey on join_dim d
+               Index Cond: (id = f.dim_id)
+ Supplied Plan Advice:
+   JOIN_ORDER(x f) /* partially matched */
+```
+
+注意三件事。
+
+第一，它没报错。`x` 这个别名根本不存在，查询照常规划、照常执行。
+
+第二，计划被换掉了。原来的 Hash Join 变成 Nested Loop，还挂了一个 `Disabled: true`。`partially matched` 读起来像"部分生效"，实际结果是"优化器被带进一条残废路径，然后又不得不走它"。
+
+第三，默认没有任何告警。`pg_plan_advice.feedback_warnings` 默认是 `false`。打开它，同样的语句才会给出提示：
+
+```
+WARNING:  supplied plan advice was not enforced
+DETAIL:  advice JOIN_ORDER(x f) feedback is "partially matched"
+```
+
+这个开关值得在第一次配 advice 时就打开。否则"建议写错了"和"根本没给建议"在应用侧看起来完全一样：只有专门去 `EXPLAIN` 才分辨得出来，而线上出问题的时候，没人会先想到去 `EXPLAIN` 一条本来跑得好好的 SQL。
+
+整套机制要解决的，是 hint 时代最难受的一件事：**建议到底有没有生效，不用去猜计划形状。**
+
+---
+
+## 五、把它存下来：stash 和 query_id
+
+手工 `SET` 只对当前会话有效，生产上不可能每次都设。要固化，靠 `pg_stash_advice`——它是扩展，和 `pg_plan_advice` 不是一回事。顺带提醒复跑的人：第三节跑完，`pg_plan_advice.advice` 还停在 3.4 那个值，进这一节前先 `RESET pg_plan_advice.advice`，否则按顺序复跑会对不上。
+
+思路是拿查询标识当键：一条 SQL 对应一个 `query_id`，用 `query_id` 查 advice。
+
+查询标识从 `EXPLAIN VERBOSE` 里拿：
+
+```
+pg19=# EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM join_fact f
+         JOIN join_dim d ON f.dim_id = d.id WHERE f.v < 300;
+ ...
+ Query Identifier: -6097915719339146261
+```
+
+存进去：
+
+```sql
+CREATE EXTENSION pg_stash_advice;
+SELECT pg_create_advice_stash('s1');
+SELECT pg_set_stashed_advice('s1', -6097915719339146261, 'HASH_JOIN(f)');
+SET pg_stash_advice.stash_name = 's1';
+```
+
+配套函数一共六个：建 stash、删 stash、写入（传 `NULL` 即删除该条）、列出所有 stash、列出某个 stash 的内容、以及手动拉起持久化后台进程。
+
+三个实测结论值得记下：
+
+**一是 stash 存在动态共享内存里，但会落盘，重启能回来。** `pg_stash_advice.persist` 默认 `on`，后台 worker 按 `persist_interval`（默认 30 秒）检查变更，写进数据目录下的 `pg_stash_advice.tsv`。实测：建两条建议后 `docker restart`，重启后 `pg_get_advice_stashes()` 仍返回 `s1 / 2`，两条 `query_id` 与 advice 一字不差，`pg_stash_advice worker` 进程也自动起来了。
+
+条件要看清。文档写明：worker 只在 `pg_stash_advice` 启动时就进了 `shared_preload_libraries`、且 `persist = true` 时才会自动拉起；手动调 `pg_start_stash_advice_worker()` 起的那个，只往磁盘写，不从磁盘读。我第一次测时配置写坏过、容器进过重启循环，那时看到的是 0 条，那不是持久化失效，是 worker 压根没起来。
+
+**二是 `shared_preload_libraries` 里的值带逗号，必须加单引号。** 写成 `shared_preload_libraries=pg_plan_advice,pg_stash_advice` 而不带引号，配置文件解析直接失败，服务起不来：
+
+```
+LOG:  syntax error in file ".../postgresql.conf" line 934, near token ","
+FATAL:  configuration file ".../postgresql.conf" contains errors
+```
+
+这种错误会以"容器重启循环"的形式出现，日志里只有一行 `syntax error`，很容易误判成镜像问题。
+
+**三是自动应用本身是能用的，前提是 `query_id` 一个字符都不能错。** 第一次测时，stash 里存的 `query_id` 与现场 `EXPLAIN VERBOSE` 取到的值**差了一位**（少抄一个数字），`EXPLAIN` 就始终给出未加约束的 Hash Join，没有 `Supplied Plan Advice` 段，也不报任何错误。把 `query_id` 抄准之后，同一句 `HASH_JOIN(f)` 立刻自动生效，计划被改变：
+
+```
+ Supplied Plan Advice:
+   HASH_JOIN(f) /* matched */
+```
+
+![图 4](/images/blog/pg19-plan-advice/figp-04.png)
+
+> 【图 4】真实终端执行：stash `s1` 里的 `HASH_JOIN(f)` 自动生效，计划变成 `d` 驱动、`f` 建哈希表，`Hash Cond` 倒过来变成 `(d.id = f.dim_id)`，建议标 `matched`
+
+这个坑比写错 advice 本身更隐蔽：`query_id` 错一位，不报错、不提示，只是静默地"永远不匹配"。所以用 `pg_stash_advice` 时，`query_id` 必须从 `EXPLAIN VERBOSE` 的 `Query Identifier:` 行**逐字复制**（注意它是负数，且位数容易看错），不要凭记忆手抄。手工 `SET` 那条路径不依赖 `query_id`，四组实测都走它，确定可用；走 stash 自动应用这条路时，把 `query_id` 抄对是第一步。
+
+两个实操点要提前想清楚。一是**多来源优先级**：`pg_plan_advice.advice`（GUC）和 stash 里的条目可能同时存在，两者谁优先官方文档未明确，实操上建议一条 SQL 只保留一个来源，避免"改了一处、另一处还在生效"的排查噩梦。二是**回滚**：上线后要撤一条 advice，走 stash 的用 `pg_set_stashed_advice` 传 `NULL` 即删，走 GUC 的 `RESET pg_plan_advice.advice` 即可；把这两个动作写进变更流程，比事后翻文档找怎么撤更省事。
+
+---
+
+## 六、和 Oracle 的 SQL Plan Baseline 摆在一起
+
+这两件事目标一样，路径完全不同。
+
+| 维度 | Oracle SPM | PG 19 plan advice |
+|---|---|---|
+| 管的是什么 | 计划**对象**：把算出来的计划存成 baseline | 计划**约束**：把优化器的决策写成一句话 |
+| 存哪 | 数据库内（SQL Management Base） | 字符串，可放 SQL 文件、参数、或 DSM 里的 stash |
+| 生效粒度 | 一条 SQL 可以挂多个 accepted 计划 | 一条 SQL 一套 advice，可只约束其中几项 |
+| 新计划怎么上位 | 演化（evolve），被接受才进 baseline | 不参与：约束没覆盖的部分，优化器照常自由决策 |
+| 约束强度 | 强：不在 baseline 里的计划不会被选中 | 弱：只能在优化器认为可行的候选里挑 |
+| 失败可见性 | 看 baseline 与执行计划是否一致 | `EXPLAIN` 直接标 `matched` / `failed` / `conflicting` |
+| 能否强制一个"优化器不愿算"的计划 | 能固化已产生、但当前成本更高的计划（存的是成品），但同样造不出优化器根本不会考虑的计划 | 不行，明确写在文档限制里 |
+
+这张表里，第一行和最后一行是本质差别——剩下的都是工程实现差异。
+
+SPM 管的是"结果"，它把计划当成品存起来，优化器从成品里挑。plan advice 管的是"过程"，它给规划过程加约束，计划还是现场算的。
+
+所以 SPM 能做到"这条 SQL 永远走这个计划"，plan advice 做不到——如果优化器认定那个计划不可行，它会返回另一个，然后标一个 `failed`。反过来，plan advice 比 SPM 轻：不用存计划对象，不用管演化，一条字符串就能表达"只要 join 顺序别动，其他自便"。
+
+一个管得多但重，一个管得少但轻。选哪个，取决于要解决的是"计划必须一模一样"，还是"计划别翻车就行"。
+
+---
+
+## 七、IvorySQL 用户现在能做什么
+
+先说结论：**5.6 用不上，要等 IvorySQL 内核跟到 PG 19 之后才谈得上。**
+
+在 5.6 的 Oracle 模式（1521 端口）上加载同一个模块：
+
+```
+$ docker exec ivorysql psql -h 127.0.0.1 -p 1521 -U ivorysql \
+    -c "LOAD 'pg_plan_advice'"
+ERROR:  could not access file "pg_plan_advice": No such file or directory
+```
+
+报错是必然的。5.6 的内核是 18.6，这个模块 19 才有。PG 模式（5432）同样加载不了，输出一模一样：
+
+```
+$ docker exec ivorysql psql -h 127.0.0.1 -p 5432 -U ivorysql \
+    -c "LOAD 'pg_plan_advice'"
+ERROR:  could not access file "pg_plan_advice": No such file or directory
+```
+
+两个模式都报同一个错，这是内核版本的事，和用哪个解析器无关。
+
+这和双 Parser 方向我此前做过的一组对照结论一致：**双 Parser 作用在语法层，内核能力的有无不受它影响。** Oracle 模式不会因为"像 Oracle"就多出 Oracle 的功能。
+
+过渡期怎么办？两条路。
+
+**一是 `pg_hint_plan`。** 它是目前最直接的手段，写法是在 SQL 注释里塞 hint：
+
+```sql
+/*+ NestLoop(f d) */ SELECT * FROM join_fact f JOIN join_dim d ...
+```
+
+代价前面说过：最常用的注释写法让 hint 跟着 SQL 走，改 hint 等于改 SQL；要绕开这点得另开 Hint Table；反馈默认不输出，得主动配 `debug_print` 并看日志；跨大版本升级时 hint 语法要重新验证一遍。
+
+**二是把计划稳定的问题往前挪，用现有机制减少漂移。** 统计信息目标调高、对关键查询固定 `plan_cache_mode`、把容易翻车的 SQL 拆开写。这些不是"固化"，但能降低翻车概率。
+
+等到内核跟上 19，且 `pg_plan_advice` 被编进发行包，才谈得上"直接用"——届时值得优先处理的是那批"跑得好好的、但没人知道下次会不会翻"的报表 SQL，它们的共同点是执行时间长、计划形态固定、一旦变了业务立刻有感。
+
+---
+
+## 八、什么时候别用它
+
+这套机制有明确的适用边界，用错方向比不用更糟。
+
+**advice 本身有规划开销。** 约束是要在每次规划时解析、匹配、检查的，生成反馈同样有成本。官方文档在 `always_store_advice_details` 的说明里就提醒过"生成 advice 与反馈有额外开销，建议只在需要的会话里开"。所以它最划算的场景是**低频、但计划必须稳定的关键 SQL**，给高频小查询批量上 advice，规划开销可能比收益还大。
+
+**数据分布会明显变化的表，别约束。** 约束的价值在于"这个计划在未来一段时间内仍然好"，如果明天数据量翻倍、倾斜度变了，被约束住的计划就是负资产。3.1 全表那一组已经演示了"约束住一个决策、整条路径变差"的过程：只锁了一个连接顺序，成本从 5433.69 涨到 14753.50。
+
+**约束到最细的粒度，通常不是最优解。** 从建议串里挑两项写进去，比把五行全抄一遍安全得多。官方文档的建议也是只保留真正想控制的那几项。
+
+**聚合和集合操作管不了。** 聚合走 HashAgg 还是 GroupAgg、`UNION` 怎么排，目前都不在 advice 的覆盖范围里。这两类查询的计划稳定性，还得靠别的办法。
+
+**大表连接数超过 `geqo_threshold`（默认 12）时，效果是概率性的。** GEQO 是随机搜索，即使存在符合约束的计划，也不保证被搜到。不过要分清程度：只做轻度连接顺序约束时，GEQO 通常仍能找到合规计划；只有约束得比较重、需要保证命中时，才考虑用语句级 `SET geqo = off` 关掉它，不要全局关，那会让 12 表以上查询的规划时间暴涨。扫描类建议不受这条限制，因为它不改变连接顺序。
+
+**同样一句"约束顺序"，代价的涨幅能差两个数量级。** 3.1 那两组数字说明：`JOIN_ORDER` 看起来最温和，在小结果集上只涨 0.4%、时间几乎不动，换成全表关联就是成本 2.7 倍、时间多约 40%。验证 advice 必须用真实数据量，用开发库的小表试出来的结论不可迁移。
+
+**写错别名比不写更危险。** 它不报错、静默换掉计划、还挂一个 `Disabled: true`，而 `feedback_warnings` 默认关着。建议把它打开，并把"每条建议是否 `matched`"当成上线检查项，而不是等出了问题再回头查。
+
+还有三个 GUC 直接决定"你能不能看见"建议的反馈，这里必须补上：
+
+**一是 `pg_plan_advice.always_store_advice_details`（默认 `false`）。** 预编译语句（prepared statement）下，规划时无法预知后面会不会 `EXPLAIN`，为省开销默认不生成 advice 与反馈，`EXPLAIN EXECUTE` 看不到 `Supplied Plan Advice` 段。实测即使用 `EXPLAIN (PLAN_ADVICE) EXECUTE` 也一样看不到，因为根本没存。生产上大量语句都是预编译的，上面那个"每条建议是否 `matched`"的检查项要落地，得先在需要的会话里把这个参数打开。
+
+**二是 `pg_plan_advice.always_explain_supplied_advice`（默认 `true`）。** 这正好解释了 3.1 到 3.4 为什么 `EXPLAIN (COSTS OFF)` 没加 `PLAN_ADVICE` 却出现了 `Supplied Plan Advice` 段，不是粘贴错了，是这个参数默认开着。把它设成 `false`，反馈只在 `EXPLAIN (PLAN_ADVICE)` 时才显示。
+
+**三是 `compute_query_id`。** stash 靠 `query_id` 匹配，这个参数为 `off` 时，查询标识根本不生成，自动应用静默永不生效——这和第五节"抄错一位"是同一类坑，但更系统性：它不是某一条写错，是整个匹配机制被关掉了。
+
+最后一条，也是最容易被忽略的：**约束只在"规划时"起作用。** 已缓存的预备语句、PL/pgSQL 里的语句，改完 advice 不会立刻重新规划。要看到效果，`DISCARD PLANS` 或者重连。
+
+---
+
+## 附录：本文实测环境
+
+| 项 | 说明 |
+|---|---|
+| PG 19.0 | `postgres:19`，Debian 19.0-1.pgdg13+1，端口 5433 |
+| PG 18.7 | `postgres:18`，端口 5434 |
+| IvorySQL 5.6 | `ivorysql:5.6-ubi8`，内核 18.6，端口 5432 / 1521 |
+| 测试数据 | `join_fact` 30 万行，`join_dim` 200 行，`ANALYZE` 后规划 |
+| 对照口径 | 两组查询：`WHERE f.v < 300`（299 行）与全表关联（30 万行），各跑三次取中位数 |
+| 3.5 漂移实验 | 独立库 `drift_test`，同构 `join_fact` / `join_dim`；`v<300` 命中数由 299 经 `UPDATE` + `ANALYZE` 变为 200000，SQL 与 advice 均不变 |
+| 模块加载 | `shared_preload_libraries = 'pg_plan_advice,pg_stash_advice'` |
+
+文中所有 `EXPLAIN` 输出均来自 192.168.3.110 上 `docker exec pg19 psql` 的真实执行，4 张截图为桌面 MobaXterm 终端的实际画面（含命令行回显与行数统计）。复跑前先确认 `pg_stash_advice.stash_name` 为空——测试环境曾把它设为 `s1`，stash 里的条目会盖掉会话级 `SET pg_plan_advice.advice`，导致设置看似无效；空串即可禁用自动应用。3.1 到 3.4 的每一组都可以按顺序复跑，建议串会随统计信息略有差异，但"约束改变计划、冲突降级为注释"这两个行为是稳定的。执行时间随机器不同而变，比例关系比绝对值更值得看。
+
+---
+
+**关于 IvorySQL**
+
+IvorySQL 是由瀚高股份主导研发的一款开源的兼容 Oracle 的 PostgreSQL。基于双 Parser 架构设计，100% 兼容原生 PostgreSQL，支持丰富的 PostgreSQL 周边工具和扩展，同时提供更全面灵活的 Oracle 兼容功能。
+
+- 官网：https://ivorysql.org/zh
+- GitHub（欢迎 star）：https://github.com/IvorySQL/IvorySQL
+- 社群：微信搜索 `ivorysql_official` 添加小助理进群
+- 在线试用：http://trial.ivorysql.org:8080/
