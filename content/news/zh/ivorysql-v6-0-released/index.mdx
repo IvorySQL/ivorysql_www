@@ -1,0 +1,149 @@
+---
+title: "IvorySQL 6.0 重磅发布：15 天跟进 PostgreSQL 19，实时分析新突破，Oracle 兼容再进阶"
+date: "2026-12-04"
+category: "product"
+categoryLabel: "产品"
+description: "IvorySQL 6.0 升级至 PostgreSQL 19，新增 48 项 Oracle 兼容能力，引入实时查询分析引擎，支持 34 个扩展与工具，并完善云原生部署和 CLA 在线签署。"
+image: "/images/news/ivorysql-v6-0-zh.png"
+slug: "ivorysql-v6-0-released"
+---
+
+<h2 id="section-1">导语</h2>
+<p><strong>2026年12月4日，IvorySQL 社区正式发布 IvorySQL 6.0。</strong></p>
+<p>IvorySQL 是由瀚高软件发起、开放原子开源基金会支持的开源数据库项目，基于 PostgreSQL 构建，并提供 Oracle 兼容能力。</p>
+<p>IvorySQL 6.0 版本将内核升级至 PostgreSQL 19，同时进一步提升了上游版本跟进与发布效率，将大版本发布时效缩短至上游版本发布后的 15 个自然日。本次发布新增 48 项 Oracle 兼容功能、34 个生态组件，引入实时查询分析引擎，并在云原生部署、在线体验、在线签署 CLA 等方面带来了多项重要更新，进一步丰富了 IvorySQL 的功能体系和应用场景，为开发者解锁更多可能。</p>
+<h2 id="section-2">一、内核升级：全面跟进 PostgreSQL 19</h2>
+<p>IvorySQL 始终与 PostgreSQL 上游保持同步演进。6.0 版本基于 PostgreSQL 19，用户可以直接获得上游社区带来的新能力：</p>
+<ul>
+<li>在线表重组（REPACK）：新增 REPACK 命令，可回收表空间并重组表数据；支持 REPACK (CONCURRENTLY)，在不阻塞表读写操作的情况下完成重组。</li>
+<li>查询计划优化与控制：新增 pg_plan_advice 和 pg_stash_advice 扩展，支持控制查询优化器的执行计划选择，并可根据查询自动应用计划建议。</li>
+<li>I/O 与查询性能优化：在多个方面进一步提升数据库性能，包括 I/O Worker 进程数量自动扩展、外键检查加速，以及查询规划和执行过程优化。</li>
+</ul>
+<p>以上仅为 PostgreSQL 19 部分重点更新。更多新特性与改进，请参阅 <a style="overflow-wrap: anywhere" href="https://www.postgresql.org/docs/release/19.0/" target="_blank" rel="noopener noreferrer">PostgreSQL 19.0 官方 Release Notes</a></p>
+<h2 id="section-3">二、Oracle 兼容能力增强</h2>
+<p>在原有的 PL/iSQL、Package、数据类型与内置函数等兼容能力之上，IvorySQL 6.0 进一步新增了 48 项 Oracle 兼容能力：</p>
+<h3 id="section-4">1. 对象类型与 PL/iSQL 编程</h3>
+<ul>
+<li><strong>对象类型与类型化引用</strong>：使用 <code>CREATE TYPE ... AS OBJECT</code> 定义对象类型，通过属性值构造函数创建对象，并调用成员方法。支持定义带类型的 <code>REF</code> 列和属性，使用 <code>REF(table_alias)</code> 创建引用，并通过 <code>DEREF</code> 解引用。转储和还原会保留引用所使用的行标识。</li>
+<li><strong><code>AUTHID DEFINER</code> 过程中的事务控制</strong>：在调用上下文允许事务控制时，以定义者权限运行的过程可以执行 <code>COMMIT</code> 和 <code>ROLLBACK</code>。</li>
+<li><strong>自治事务</strong>：使用 <code>PRAGMA AUTONOMOUS_TRANSACTION</code> 在独立事务中运行代码块或例程。</li>
+<li><strong>包中的记录类型</strong>：在包中使用 <code>TYPE ... IS RECORD</code> 声明记录类型，并从其他包引用公开的记录类型。</li>
+<li><strong><code>WITH</code> 子句中的局部例程</strong>：在 Oracle 风格的 <code>WITH</code> 子句中声明函数和过程，供当前语句使用。</li>
+<li><strong>用户定义的异常</strong>：声明并引发命名异常，使用 <code>PRAGMA EXCEPTION_INIT</code> 将异常与错误代码关联。</li>
+<li><strong>游标循环中的隐式记录</strong>：使用游标 <code>FOR</code> 循环隐式声明的记录变量。</li>
+</ul>
+<h3 id="section-5">2. 作业调度、并发与会话管理</h3>
+<ul>
+<li><strong><code>DBMS_SCHEDULER</code></strong>：管理作业、程序、调度计划和执行历史。要启用自动运行，请预加载 <code>ivorysql_ora</code>，设置 <code>ivorysql.scheduler = on</code>，并在 <code>ivorysql.scheduler_databases</code> 中列出目标数据库。</li>
+<li><strong><code>DBMS_LOCK</code></strong>：使用应用级锁协调不同会话中的操作。</li>
+<li><strong><code>DBMS_TRANSACTION</code></strong>：在 PL/iSQL 中控制事务并管理保存点。</li>
+<li><strong><code>DBMS_SESSION.RESET_PACKAGE</code></strong>：重置当前会话的 PL/iSQL 包状态，使包在下次使用时重新初始化。</li>
+<li><strong><code>DBMS_UTILITY</code></strong>：查看错误栈、调用栈和回溯信息。</li>
+<li><strong><code>DBMS_OUTPUT</code></strong>：缓冲 PL/iSQL 输出，并在当前会话中读取。</li>
+</ul>
+<h3 id="section-6">3. 索引、约束与视图</h3>
+<ul>
+<li><strong><code>CREATE INDEX ... ONLINE</code></strong>：使用 Oracle 的 <code>ONLINE</code> 语法在线创建索引。</li>
+<li><strong><code>ALTER INDEX ... UNUSABLE</code></strong>：将索引标记为不可用。在重建之前，查询会跳过该索引，写入操作也会停止维护该索引。</li>
+<li><strong><code>ALTER INDEX ... REBUILD</code></strong>：使用 Oracle 语法重建索引。</li>
+<li><strong><code>ALTER TABLE ... MODIFY ... NOT NULL</code></strong>：使用 Oracle 风格的列修改语法添加 <code>NOT NULL</code> 约束。</li>
+<li><strong><code>CREATE VIEW ... WITH READ ONLY</code></strong>：创建拒绝写入操作的只读视图。</li>
+</ul>
+<h3 id="section-7">4. 文件访问、字符串匹配与编码工具包</h3>
+<ul>
+<li><strong><code>UTL_FILE</code></strong>：在 PL/iSQL 中通过数据库目录对象读取和写入文件。</li>
+<li><strong><code>UTL_MATCH</code></strong>：使用编辑距离和 Jaro-Winkler 相似度比较字符串。</li>
+<li><strong><code>UTL_ENCODE</code></strong>：使用 <code>BASE64_ENCODE</code> 和 <code>BASE64_DECODE</code> 对 <code>RAW</code> 值进行编码和解码。</li>
+<li><strong><code>UTL_URL.ESCAPE</code></strong>：对 URL 字符串中的字符进行百分号编码。</li>
+<li><strong><code>UTL_URL.UNESCAPE</code></strong>：解码 URL 字符串中经过百分号编码的字符。</li>
+<li><strong><code>UTL_RAW.CAST_TO_RAW</code></strong>：将字符数据转换为 <code>RAW</code>。</li>
+<li><strong><code>DBMS_RANDOM</code></strong>：生成随机数和随机字符串。</li>
+</ul>
+<h3 id="section-8">5. 查询、聚合与条件判断</h3>
+<ul>
+<li><strong><code>LISTAGG</code></strong>：按 <code>WITHIN GROUP (ORDER BY ...)</code> 指定的顺序拼接各个值。</li>
+<li><strong><code>STRAGG</code></strong>：将多个字符串聚合为一个值。</li>
+<li><strong><code>ROWNUM</code> 伪列</strong>：在 Oracle 模式的查询中为结果行编号或限制返回的行数。</li>
+<li><strong><code>LNNVL</code></strong>：当条件为假或未知时返回真。</li>
+</ul>
+<h3 id="section-9">6. 数据字典与运行状态视图</h3>
+<ul>
+<li><strong><code>SYS.V$SESSION</code></strong>：显示数据库会话信息。</li>
+<li><strong><code>SYS.V$PROCESS</code></strong>：显示数据库后端进程信息。</li>
+<li><strong><code>SYS.V$PARAMETER</code></strong>：显示数据库配置参数。</li>
+<li><strong><code>SYS.DBA_CONS_COLUMNS</code></strong>：列出整个数据库中的约束所涉及的列。</li>
+<li><strong><code>SYS.ALL_CONS_COLUMNS</code></strong>：列出当前用户可见的约束所涉及的列。</li>
+<li><strong><code>SYS.USER_CONS_COLUMNS</code></strong>：列出当前用户拥有的约束所涉及的列。</li>
+<li><strong><code>SYS.ALL_TAB_COLUMNS</code></strong>：显示当前用户可见的表和视图的列信息。</li>
+</ul>
+<h3 id="section-10">7. 类型转换与标量函数</h3>
+<ul>
+<li><strong><code>TO_NUMBER</code> 输入解析</strong>：未指定格式模型时，接受科学计数法以及带有前导或尾随空格的输入。</li>
+<li><strong><code>ASCII</code> 函数重载</strong>：支持传入与 Oracle 兼容的字符、数值和日期时间类型。</li>
+<li><strong><code>TO_BINARY_FLOAT</code></strong>：将支持的输入转换为 <code>BINARY_FLOAT</code>。</li>
+<li><strong><code>TO_BINARY_DOUBLE</code></strong>：将支持的输入转换为 <code>BINARY_DOUBLE</code>。</li>
+<li><strong><code>NANVL</code></strong>：当输入为 <code>NaN</code> 时，返回指定的替代值。</li>
+<li><strong><code>LENGTHC</code></strong>：统计完整 Unicode 字符的个数。</li>
+<li><strong><code>RAWTOHEX</code></strong>：将值转换为十六进制文本。</li>
+<li><strong><code>VSIZE</code></strong>：返回值的内部表示所占用的字节数。</li>
+<li><strong><code>DBTIMEZONE</code></strong>：读取 <code>ivorysql.dbtimezone</code> 中配置的数据库时区。</li>
+</ul>
+<h3 id="section-11">8. 标识符、客户端提示符与配置</h3>
+<ul>
+<li><strong>保留 <code>ivorysql</code> 配置前缀</strong>：对无法识别的 <code>ivorysql.*</code> 参数拒绝执行 <code>SET</code> 和 <code>RESET</code>。</li>
+<li><strong>在 <code>psql</code> 提示符中显示 Oracle 模式</strong>：在提示符中使用 <code>%o</code>，使会话处于 Oracle 模式时显示 <code>[ORA]</code>。该标记随会话模式切换而更新。</li>
+<li><strong>标识符中的 <code>#</code></strong>：支持在未加引号的 Oracle 标识符中使用 <code>#</code>。</li>
+</ul>
+<h2 id="section-12">三、引入实时查询分析引擎</h2>
+<p>IvorySQL 6.0 融合行存事务处理、列式分析与开放湖仓，在原有事务处理能力的基础上，拓展实时查询分析能力。业务写入继续沿用原有事务链路，分析查询可通过现有 SQL 接口，借助 DuckDB 的向量化执行引擎直接加速原表上的聚合和关联查询。面向大范围扫描和高频统计，还可查询持续同步的 Iceberg 列式镜像，大幅提升分析效率，让已提交的业务数据更快用于分析。</p>
+<p>这套引擎由三个核心模块组成：</p>
+<ul>
+<li>ivy_mooncake 提供列式镜像的 SQL 接口，负责镜像的创建和管理。</li>
+<li>ivy_moonlink 完成源表的初始复制，通过逻辑复制持续捕获已提交的变更，将数据同步到 Iceberg 列式镜像表并持久化。</li>
+<li>ivy_duckdb 将 DuckDB 的向量化执行引擎接入 IvorySQL，既可直接扫描业务原表，也可读取与业务原表持续同步的 Iceberg 列式镜像表。</li>
+</ul>
+<p>IvorySQL 延续了上游项目的数据接入、增量同步与分析能力。用户可通过 SQL 查询现有业务表和列式镜像，也可直接读取 Parquet、CSV 等外部文件，并借助 DuckDB 的向量化执行加速扫描、聚合和多表关联。事务表中已提交的新增、更新和删除会持续同步到列式镜像，供近实时分析使用。在此基础上，IvorySQL 6.0 的实时查询分析引擎完成了对 Oracle 兼容模式的适配。</p>
+<h2 id="section-13">四、其他新特性与改进</h2>
+<ul>
+<li><strong>问题修复与兼容性完善</strong>
+<ul>
+<li>修复多项 Oracle 兼容性问题，涉及 NUMBER 数值显示、字符串处理、正则表达式、类型转换、系统视图及 PL/iSQL Package 等。</li>
+<li>修复并发 DDL 场景下 FORCE VIEW 失效问题，完善 Package Record 类型变更后的缓存更新机制。</li>
+<li>修复 Oracle ROWNUM 和 OUT 参数回调在 LLVM JIT 执行过程中的问题，并改进相关异常处理。</li>
+<li>完善数据库工具、扩展构建及自动化测试流程，进一步提升版本稳定性。</li>
+</ul>
+</li>
+<li><strong>扩展生态与工具更新</strong>
+<ul>
+<li>IvorySQL 6.0 支持 <strong>34 个扩展和工具</strong>，涵盖数据分析、全文检索、地理信息、数据库监控、备份恢复、连接池及数据集成等多个领域。</li>
+</ul>
+</li>
+<li><strong>多平台与云原生部署支持</strong>
+<ul>
+<li>提供覆盖 X86、ARM、MIPS 和 LoongArch 架构的多平台安装介质，并提供国内 YUM 软件源，方便国内用户快速安装与更新。</li>
+<li>支持通过 Docker Compose、Podman、Swarm、Helm 及 IvorySQL 6.0 Operator 快速部署单机或高可用集群。</li>
+<li>发布 IvorySQL Cloud 6.0，提供数据库订阅管理、全生命周期操作编排及周边生态服务集成能力。</li>
+</ul>
+</li>
+<li><strong>CLA 在线签约机制</strong>
+<ul>
+<li>IvorySQL 6.0 上线了全新的 CLA 在线签署系统。未签约贡献者提交 PR 后，机器人会自动检查签约状态并附上一键签署链接，使用 GitHub 账号即可在线完成签署，签署证明（PDF）也将自动送达贡献者的邮箱。一次签署即可覆盖 IvorySQL 社区相关仓库，告别邮件往来与人工等待，让开源协作更加顺畅。</li>
+</ul>
+</li>
+</ul>
+<h2 id="section-14">五、快速上手</h2>
+<p>IvorySQL 6.0 支持通过 Yum / RPM / 源码 / Docker / Kubernetes 等已支持的方式安装部署，也可以在线体验。</p>
+<ul>
+<li>下载地址：<a style="overflow-wrap: anywhere" href="https://github.com/IvorySQL/IvorySQL/releases/tag/IvorySQL_6.0" target="_blank" rel="noopener noreferrer">https://github.com/IvorySQL/IvorySQL/releases/tag/IvorySQL_6.0</a></li>
+<li>文档：<a style="overflow-wrap: anywhere" href="https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/" target="_blank" rel="noopener noreferrer">https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/</a></li>
+<li>在线体验：<a style="overflow-wrap: anywhere" href="https://pgnexus.ai/sandboxes" target="_blank" rel="noopener noreferrer">PGNexus在线沙盒实验：IvorySQL 6.0</a></li>
+</ul>
+<h2 id="section-15">六、致谢</h2>
+<p>IvorySQL 6.0 的发布离不开开源社区的共同努力。本版本汇集了来自全球的 150 多位贡献者，他们通过代码提交、问题反馈、功能改进、文档完善及社区协作等多种方式，为 IvorySQL 的持续发展贡献了力量。</p>
+<p>在此，IvorySQL 社区向所有参与 6.0 版本研发、测试、文档建设和生态建设的贡献者，以及长期关注和支持 IvorySQL 的社区伙伴表示诚挚感谢！正是每一位贡献者的参与和付出，让 IvorySQL 不断成长。</p>
+<h2 id="section-16">七、加入社区</h2>
+<p>IvorySQL 采用 Apache 2.0 开源许可，欢迎大家在 GitHub、AtomGit、Gitee 等平台参与贡献，或加入社区交流群反馈问题与建议。</p>
+<ul>
+<li>官网：<a style="overflow-wrap: anywhere" href="https://www.ivorysql.org" target="_blank" rel="noopener noreferrer">https://www.ivorysql.org</a></li>
+<li>GitHub：<a style="overflow-wrap: anywhere" href="https://github.com/IvorySQL/IvorySQL" target="_blank" rel="noopener noreferrer">https://github.com/IvorySQL/IvorySQL</a></li>
+</ul>
