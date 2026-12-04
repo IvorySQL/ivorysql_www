@@ -1,0 +1,362 @@
+---
+slug: "ivorysql-5-6-partitioning"
+title: "IvorySQL 5.6 分区能力实战"
+date: "2026-11-23"
+author: "吴亮"
+category: "IvorySQL"
+image: "/images/blog/covers/ivorysql-5-6-partitioning.webp"
+tags: ["Partitioning", "Oracle", "PostgreSQL 18"]
+description: "实测 IvorySQL 5.6 的分区建表、拆分与归档，比较 100 与 1000 个分区的规划开销，并梳理 CHECK、事务和 default 分区的注意事项。"
+---
+
+我们系统里分区用得很重，说白了就是两个需求逼出来的：大表要拆，历史数据要卸。
+
+单表涨到几十上百 GB，不拆的话查询、vacuum、重建索引全挤在一个对象上，动一下就是全表。按时间切成 RANGE 分区之后，带日期的查询只会打开命中的那几个分区，扫描量直接下来；清历史数据也不用 DELETE 了，把老分区摘掉就行，归档无非是搬个文件，几秒钟的事。维护也能拆开做，今天动这个月的，明天动上个月的，不用攒一个几百 GB 的窗口。
+
+代价是运维动作变多了。建分区、摘分区、改分区，每个月都得碰一遍，脚本写得糙一点就容易出事。所以我学 IvorySQL 的时候，最先要看的就是分区这块接不接得住现有玩法。
+
+## 这篇能帮上什么忙
+
+如果你正评估把 Oracle 上的分区表迁过来，最想知道的无非是建表 DDL 要改多少；如果分区粒度当初设错了，半年想改季度、月想合回季度，关心的是能不能不停业务；如果单表分区已经从几十涨到几百，Planning Time 从零点几毫秒变成几毫秒，那你大概想知道再涨十倍会怎样。
+
+## 环境
+
+安装包用 GitHub Release 上的 5.6 一体 RPM（`IvorySQL-5.6-74c405c-20261016.x86_64.rpm`，约 190MB），装在 `/usr/ivory-5/`，没有额外的依赖要处理。5.6 是 9 月 18 日发的 GA 版，内核 PostgreSQL 18.6。初始化：
+
+```bash
+initdb -D $PGDATA -m oracle
+```
+
+`-m` 的默认值就是 oracle。启动后 5432 和 1521 同时监听，这是 IvorySQL 的双解析器结构：1521 走 Oracle parser，5432 走 PG parser。这里有个容易犯迷糊的地方——在 5432 上查兼容模式，显示的是 pg：
+
+```sql
+SHOW ivorysql.compatible_mode;
+```
+
+```text
+ ivorysql.compatible_mode
+--------------------------
+ pg
+(1 row)
+
+Time: 0.041 ms
+```
+
+第一眼会以为 Oracle 兼容没开。其实两套解析器各管各的端口，想确认当前会话走的是哪套，敲 `\parser`：
+
+```text
+PG parser.
+```
+
+版本也对一下：
+
+```sql
+SELECT version();
+```
+
+```text
+                                           version
+---------------------------------------------------------------------------------------------
+ PostgreSQL 18.6 (IvorySQL 5.6) on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.0, 64-bit
+(1 row)
+
+Time: 0.318 ms
+```
+
+## 建表
+
+```sql
+CREATE TABLE sales (
+  sale_id   NUMBER,
+  sale_date DATE,
+  region    VARCHAR2(20),
+  amount    NUMBER(12,2)
+) PARTITION BY RANGE (sale_date);
+
+CREATE TABLE sales_2026h1 PARTITION OF sales
+  FOR VALUES FROM (DATE '2026-01-01') TO (DATE '2026-07-01');
+```
+
+```text
+CREATE TABLE
+Time: 1.727 ms
+CREATE TABLE
+Time: 1.916 ms
+```
+
+NUMBER、VARCHAR2、DATE 一次建过，DATE 还是 Oracle 的语义（只到秒）。分区子句是 PG 的 `FOR VALUES FROM ... TO ...`，区间左闭右开，和 Oracle 的 `VALUES LESS THAN` 边界语义其实一致（都是"不包含右端点"），但写法不同，混着写容易出错。最典型的是 7 月 1 日零点那条数据算上半年还是下半年，得在脚本里写明白，别指望每次都想得起来。我的做法是边界日期一律由脚本生成，不在 SQL 里手敲。
+
+每月建分区这种事最好做成模板，一千个月分区用一个 DO 块生成：
+
+```sql
+DO $$
+DECLARE i int;
+BEGIN
+  FOR i IN 0..999 LOOP
+    EXECUTE format(
+      'CREATE TABLE m_%s PARTITION OF m FOR VALUES FROM (%L) TO (%L)',
+      to_char(DATE '2026-01-01' + (i || ' month')::interval, 'YYYYMM'),
+      DATE '2026-01-01' + (i || ' month')::interval,
+      DATE '2026-01-01' + ((i + 1) || ' month')::interval);
+  END LOOP;
+END $$;
+```
+
+```text
+DO
+Time: 1397.802 ms (00:01.398)
+```
+
+## 把半年分区改成季度
+
+真实需求长这样：表跑了一段时间，觉得半年一个分区太粗，想改成季度。在 5.6 上得走四步。步骤是有点多，但整条链路跑下来，24 万行数据真正换结构那一步开销不到 15ms，业务全程无感。
+
+先看一眼改之前的行数，后面要对账：
+
+```sql
+SELECT count(*) AS before_split FROM sales;
+```
+
+```text
+ before_split
+--------------
+       240002
+(1 row)
+
+Time: 10.093 ms
+```
+
+第一步，影子表加回灌：
+
+```sql
+CREATE TABLE sales_q1_new (LIKE sales INCLUDING DEFAULTS INCLUDING CONSTRAINTS);
+CREATE TABLE sales_q2_new (LIKE sales INCLUDING DEFAULTS INCLUDING CONSTRAINTS);
+
+INSERT INTO sales_q1_new SELECT * FROM sales_2026h1 WHERE sale_date <  DATE '2026-04-01';
+INSERT INTO sales_q2_new SELECT * FROM sales_2026h1 WHERE sale_date >= DATE '2026-04-01';
+```
+
+```text
+CREATE TABLE
+Time: 1.338 ms
+CREATE TABLE
+Time: 2.751 ms
+INSERT 0 119340
+Time: 90.535 ms
+INSERT 0 120662
+Time: 74.503 ms
+```
+
+这一步只是读旧分区、写新表，业务完全不受影响，做错了把影子表 drop 掉就行，所以可以白天做。24 万行分两份装，加起来 165ms，比想象中快。
+
+第二步，给影子表加 CHECK：
+
+```sql
+ALTER TABLE sales_q1_new ADD CONSTRAINT ck_q1
+  CHECK (sale_date >= DATE '2026-01-01' AND sale_date < DATE '2026-04-01');
+ALTER TABLE sales_q2_new ADD CONSTRAINT ck_q2
+  CHECK (sale_date >= DATE '2026-04-01' AND sale_date < DATE '2026-07-01');
+```
+
+```text
+ALTER TABLE
+Time: 8.065 ms
+ALTER TABLE
+Time: 7.978 ms
+```
+
+ATTACH 默认要全表扫描来验证分区约束，但表上如果已经有一个验证过的 CHECK，它就直接跳过扫描。数据量大了之后，这就是分钟和秒的差别。
+
+真正换结构的地方只在一个事务里做：
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+
+ALTER TABLE sales DETACH PARTITION sales_2026h1;
+ALTER TABLE sales ATTACH PARTITION sales_q1_new
+  FOR VALUES FROM (DATE '2026-01-01') TO (DATE '2026-04-01');
+ALTER TABLE sales ATTACH PARTITION sales_q2_new
+  FOR VALUES FROM (DATE '2026-04-01') TO (DATE '2026-07-01');
+COMMIT;
+```
+
+```text
+BEGIN
+Time: 0.058 ms
+SET
+Time: 0.058 ms
+ALTER TABLE
+Time: 0.220 ms
+ALTER TABLE
+Time: 6.705 ms
+ALTER TABLE
+Time: 6.626 ms
+COMMIT
+Time: 0.710 ms
+```
+
+DETACH 之后、ATTACH 之前，这 24 万行在父表里是查不到的。跨事务做，业务会看到"数据少了 24 万行"的窗口；同一个事务里，外面的读要么看到旧的全量，要么看到新结构下的全量，没有中间态。
+
+整段事务不到 15ms，真正持锁的就是那三条 ALTER，加起来 13.5ms。`lock_timeout` 建议保留，有长事务占着锁的时候，宁可这次失败重跑，也别让业务写入排队。
+
+对账没问题，再删旧表：
+
+```sql
+SELECT (SELECT count(*) FROM sales_q1_new) AS q1_rows,
+       (SELECT count(*) FROM sales_q2_new) AS q2_rows;
+
+SELECT c.relname AS partition, count(*) AS rows
+FROM sales s JOIN pg_class c ON c.oid = s.tableoid
+GROUP BY c.relname ORDER BY c.relname;
+
+SELECT count(*) AS after_split FROM sales
+WHERE sale_date >= DATE '2026-01-01' AND sale_date < DATE '2026-07-01';
+
+DROP TABLE sales_2026h1;
+```
+
+```text
+ q1_rows | q2_rows
+---------+---------
+  119340 |  120662
+(1 row)
+
+Time: 8.937 ms
+  partition   |  rows
+--------------+--------
+ sales_q1_new | 119340
+ sales_q2_new | 120662
+(2 rows)
+
+Time: 27.945 ms
+ after_split
+-------------
+      240002
+(1 row)
+
+Time: 17.324 ms
+DROP TABLE
+Time: 3.892 ms
+```
+
+240002 对 240002，一条没多一条没少，这才敢删。旧分区在确认之前是唯一的退路。
+
+## 归档时绕不开的 default 分区
+
+月度归档一般用 `DETACH CONCURRENTLY`，不阻塞读写，5.6 上可用。但它有个硬条件：表上有 default 分区时不可用。
+
+```sql
+CREATE TABLE log_t (id int, d date) PARTITION BY RANGE (d);
+CREATE TABLE log_t_2026 PARTITION OF log_t FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+CREATE TABLE log_t_def PARTITION OF log_t DEFAULT;
+
+ALTER TABLE log_t DETACH PARTITION log_t_2026 CONCURRENTLY;
+```
+
+```text
+CREATE TABLE
+Time: 1.322 ms
+CREATE TABLE
+Time: 1.301 ms
+CREATE TABLE
+Time: 1.283 ms
+ERROR:  cannot detach partitions concurrently when a default partition exists
+Time: 0.114 ms
+```
+
+报错写得很直白，没有绕过去的余地。default 为空的时候，普通 DETACH 仍然是秒级：
+
+```sql
+ALTER TABLE log_t DETACH PARTITION log_t_2026;
+ALTER TABLE log_t ATTACH PARTITION log_t_2026 FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+```
+
+```text
+ALTER TABLE
+Time: 0.585 ms
+ALTER TABLE
+Time: 0.674 ms
+```
+
+所以归档脚本里要先查 `pg_partition_tree`，有 default 先处理掉再摘；没有 default 的规范分区表，直接走并发摘除就行。
+
+## 一千个分区之后，规划还快吗
+
+分区数涨上去之后，我最担心的是规划时间。PG 18 专门优化过访问大量分区时的规划效率，5.6 继承了这条。造完 1000 个月分区先点一下数：
+
+```sql
+SELECT count(*) AS m_nodes FROM pg_partition_tree('m');
+```
+
+```text
+ m_nodes
+---------
+    1001
+(1 row)
+
+Time: 9.768 ms
+```
+
+1001 个节点（1000 个子分区加父表），全部在册。再对照一张 100 分区的表（DO 块 63.873ms 建完），各查一个分区：
+
+```sql
+EXPLAIN (ANALYZE, TIMING OFF) SELECT count(*) FROM m100 WHERE c = DATE '2003-07-15';
+```
+
+```text
+                                            QUERY PLAN
+--------------------------------------------------------------------------------------------------
+ Aggregate  (cost=24.14..24.15 rows=1 width=8) (actual rows=1.00 loops=1)
+   ->  Seq Scan on m100_200307 m100  (cost=0.00..24.12 rows=6 width=0) (actual rows=0.00 loops=1)
+         Filter: (c = '2003-07-15'::date)
+ Planning:
+   Buffers: shared hit=580
+ Planning Time: 0.834 ms
+ Execution Time: 0.022 ms
+(7 rows)
+
+Time: 1.609 ms
+```
+
+```sql
+EXPLAIN (ANALYZE, TIMING OFF) SELECT count(*) FROM m WHERE c = DATE '2041-07-15';
+```
+
+```text
+                                         QUERY PLAN
+--------------------------------------------------------------------------------------------
+ Aggregate  (cost=24.14..24.15 rows=1 width=8) (actual rows=1.00 loops=1)
+   ->  Seq Scan on m_204107 m  (cost=0.00..24.12 rows=6 width=0) (actual rows=0.00 loops=1)
+         Filter: (c = '2041-07-15'::date)
+ Planning:
+   Buffers: shared hit=3025
+ Planning Time: 4.348 ms
+ Execution Time: 0.022 ms
+(7 rows)
+
+Time: 4.572 ms
+```
+
+| 分区数 | Planning Time | Planning Buffers |
+|---|---|---|
+| 100 | 0.834 ms | 580 |
+| 1000 | 4.348 ms | 3025 |
+
+分区数涨 10 倍，规划时间涨 5 倍左右，亚线性。裁剪也干净，两个计划里都只挂了一个子表节点，执行时间都是 0.022ms，没有因为分区多而退化。
+
+另外两个小改进挺顺手：`\dP+` 现在会显示分区表的访问方法；`VACUUM` 和 `ANALYZE` 加了 `ONLY`，可以只处理父表本身，不动几百个子分区，例行维护的时候省事。
+
+## 几个容易踩的点
+
+ATTACH 之前一定先把 CHECK 建好。这次两份影子表各花 8ms 建约束，换来的是 ATTACH 不用扫全表。数据量上到几十 GB，这一步就是分钟和毫秒的区别。影子表上顺手把索引也建好，ATTACH 时能直接挂接，不然还得扫一遍重建。
+
+DETACH 和 ATTACH 必须在同一个事务里，`lock_timeout` 也要设上。中间那段窗口虽然只有十几毫秒，但在业务侧就是"数据没了"。
+
+default 分区能不用就不用，它会拖慢 ATTACH，还会让 `DETACH CONCURRENTLY` 直接不可用。真要用，归档脚本里先查一遍 `pg_partition_tree`。
+
+分区数涨到几百问题不大，这次实测是亚线性的。但也不能它一直涨，真到了几千个分区，规划和日常维护都会开始难受。
+
+## 最后
+
+5.6 的分区能力比我预想的好用。类型层一行没改，改结构也有明确的路子可走，一千个分区的规划开销在可接受范围内。真正费心思的地方都在流程细节上，上面那几条一次做对，后面每个月照着跑就行，基本不用再想它。

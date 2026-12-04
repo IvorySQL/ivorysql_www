@@ -376,5 +376,23 @@
     "position": "IvorySQL Community Contributor",
     "author_zh": "李枨",
     "author_en": "Li Cheng"
+  },
+  {
+    "author_id": "尚雷",
+    "author": "尚雷",
+    "author_url": "",
+    "author_image_url": "",
+    "position": "",
+    "author_zh": "尚雷",
+    "author_en": "Shang Lei"
+  },
+  {
+    "author_id": "吴亮",
+    "author": "吴亮",
+    "author_url": "",
+    "author_image_url": "",
+    "position": "",
+    "author_zh": "吴亮",
+    "author_en": "Wu Liang"
   }
 ]
