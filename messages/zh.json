@@ -1100,7 +1100,7 @@
     "gettingStartedOpenPR": "提交你的第一个拉取请求（PR）",
     "claHeading": "签署贡献者许可协议（CLA）",
     "claIndividual": "在 GitHub 上以个人身份贡献时，请按 PR 中的 CLA 检查提示进入 <signing>IvorySQL CLA 在线签署页面</signing>，使用提交 PR 的 GitHub 账号登录并在线签署。签署后，PR 检查结果会自动更新，协议副本会通过邮件发送给你。",
-    "claCorporate": "企业贡献者请下载并签署<agreement>企业贡献者 CLA</agreement>，将签署后的 PDF 发送至 <email>cla@ivorysql.org</email>。",
+    "claCorporate": "企业贡献者 CLA",
     "claAtomGitNote": "通过 AtomGit 贡献时，按平台提示完成签署。",
     "claReviewNote": "需要进行 CLA 检查的 PR 须通过检查后才能进入评审。",
     "needHelpHeading": "需要帮助？",

@@ -1098,7 +1098,7 @@
     "gettingStartedOpenPR": "Open your first pull request (PR)",
     "claHeading": "Sign the Contributor License Agreement (CLA)",
     "claIndividual": "For individual contributions on GitHub, follow the CLA check on your PR to the <signing>IvorySQL CLA signing page</signing>. Use the GitHub account that opened the PR to sign online. The check updates automatically, and you’ll receive a copy of the signed agreement by email.",
-    "claCorporate": "Corporate contributors should download and sign the <agreement>corporate CLA</agreement> and email the signed PDF to <email>cla@ivorysql.org</email>.",
+    "claCorporate": "Corporate contributor CLA",
     "claAtomGitNote": "For AtomGit contributions, follow the signing prompts on AtomGit.",
     "claReviewNote": "PRs that require a CLA check must pass it before review.",
     "needHelpHeading": "Need Help?",
