@@ -1,0 +1,177 @@
+/* IvorySQL 3D Portrait Contributor Pass */
+
+.ivory-card-scene {
+  --rx: 0deg;
+  --ry: 0deg;
+  --flip: 0deg;
+  --lift: 0px;
+  --glare: 0;
+  --gx: 50%;
+  --gy: 35%;
+  --dim: 0;
+  --sx: 0px;
+  --sy: 18px;
+  --edge-bright: 1;
+  --t: 2.4px;
+
+  position: relative;
+  width: 100%;
+  aspect-ratio: 420 / 580;
+  perspective: 1450px;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ivory-card-shadow {
+  pointer-events: none;
+  position: absolute;
+  inset: 5% 4% -6%;
+  border-radius: 30px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(23, 37, 84, 0.34) 0%,
+    rgba(30, 64, 175, 0.15) 46%,
+    transparent 74%
+  );
+  filter: blur(24px);
+  transform: translate3d(var(--sx), var(--sy), -40px) scale(0.95);
+  transition: opacity 0.25s ease;
+}
+
+.dark .ivory-card-shadow {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(2, 6, 23, 0.78) 0%,
+    rgba(30, 64, 175, 0.22) 52%,
+    transparent 76%
+  );
+}
+
+.ivory-card-body {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transform: translateZ(var(--lift)) rotateX(var(--rx))
+    rotateY(calc(var(--ry) + var(--flip)));
+}
+
+.ivory-card-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 6.19% / 4.48%;
+  overflow: hidden;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform-style: preserve-3d;
+}
+
+.ivory-card-face-front {
+  transform: translateZ(var(--t));
+}
+
+.ivory-card-face-back {
+  transform: rotateY(180deg) translateZ(var(--t));
+}
+
+/* 7-slice metallic edge thickness between front and back faces */
+.ivory-card-edge {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: 6.19% / 4.48%;
+  background: linear-gradient(
+    145deg,
+    #cbd5e1 0%,
+    #93c5fd 38%,
+    #fbaf42 68%,
+    #bfdbfe 100%
+  );
+  filter: brightness(var(--edge-bright));
+  transform: translateZ(calc(var(--z) * var(--t)));
+}
+
+.dark .ivory-card-edge {
+  background: linear-gradient(
+    145deg,
+    #1e3a8a 0%,
+    #3b82f6 40%,
+    #fbaf42 70%,
+    #1d4ed8 100%
+  );
+}
+
+/* Dynamic directional pearlescent / champagne-cobalt foil glare */
+.ivory-card-glare {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: var(--glare);
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(
+      62% 52% at var(--gx) var(--gy),
+      rgba(255, 251, 240, 0.72) 0%,
+      rgba(251, 191, 36, 0.2) 26%,
+      rgba(147, 197, 253, 0.24) 48%,
+      transparent 74%
+    ),
+    linear-gradient(
+      118deg,
+      transparent 18%,
+      rgba(255, 255, 255, 0.26) 46%,
+      rgba(251, 191, 36, 0.14) 54%,
+      transparent 78%
+    );
+}
+
+.dark .ivory-card-glare {
+  background:
+    radial-gradient(
+      62% 52% at var(--gx) var(--gy),
+      rgba(254, 243, 199, 0.42) 0%,
+      rgba(96, 165, 250, 0.24) 36%,
+      transparent 74%
+    ),
+    linear-gradient(
+      118deg,
+      transparent 18%,
+      rgba(191, 219, 254, 0.18) 46%,
+      rgba(234, 182, 86, 0.16) 54%,
+      transparent 78%
+    );
+}
+
+/* Subtle Lambertian directional shading */
+.ivory-card-dim {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgba(15, 23, 42, var(--dim));
+}
+
+/* Spotlight entrance transition */
+@keyframes ivory-card-enter {
+  from {
+    opacity: 0.35;
+    transform: translateY(10px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ivory-spotlight-enter {
+  animation: ivory-card-enter 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ivory-card-body,
+  .ivory-spotlight-enter {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -3,7 +3,11 @@ import { getTranslations } from "next-intl/server";
 
 import { ContributorsClient } from "./ContributorsClient";
 
-import { contributors, contributorYears } from "@/lib/contributors";
+import {
+  contributorRoles,
+  contributors,
+  contributorYears,
+} from "@/lib/contributors";
 import { buildAlternates } from "@/lib/hreflang";
 
 export async function generateMetadata({
@@ -33,6 +37,7 @@ export default function ContributorsPage() {
     <ContributorsClient
       contributors={contributors}
       contributorYears={contributorYears}
+      contributorRoles={contributorRoles}
       includedYears={includedYears}
     />
   );

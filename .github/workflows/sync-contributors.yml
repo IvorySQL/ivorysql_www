@@ -1,0 +1,70 @@
+name: Sync Contributors
+
+on:
+  schedule:
+    # Run daily at 02:00 UTC (10:00 CST)
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-contributors
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Sync IvorySQL org contributors & avatars
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/sync-contributors.mjs
+
+      - name: Check for changes
+        id: changes
+        run: |
+          git add src/lib/contributors-activity.snapshot.json public/images/contributors/avatars/
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No contributor changes detected."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Contributor snapshot or avatars updated."
+          fi
+
+      - name: Commit and open / update Pull Request
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="chore/sync-contributors"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -B "$BRANCH"
+          git commit -m "chore(contributors): sync IvorySQL contributor cards data"
+          git push --force-with-lease origin "$BRANCH"
+
+          EXISTING_PR=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -z "$EXISTING_PR" ]; then
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(contributors): sync IvorySQL contributor cards data" \
+              --body "Automated daily sync of contributor activity and cached avatars across all public repositories in the \`IvorySQL\` GitHub organization."
+          else
+            echo "Updated existing PR #$EXISTING_PR"
+          fi
