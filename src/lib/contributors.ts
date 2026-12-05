@@ -1,3 +1,5 @@
+import activitySnapshot from "./contributors-activity.snapshot.json";
+
 const CONTRIBUTORS_BY_YEAR: Record<number, string[]> = {
   2026: [
     "123123213weqw",
@@ -168,11 +170,49 @@ const CONTRIBUTOR_ALIASES: Record<string, string> = {
   sixiangao: "zuinuan123",
 };
 
+export type ContributorRole =
+  | "PMC Member"
+  | "Committer"
+  | "Significant Contributor"
+  | "Contributor";
+
+export type ContributorHighlight = {
+  type: "pr" | "commit" | "issue";
+  ref: string;
+  title: string;
+  url: string;
+  date: string;
+  repo?: string;
+};
+
+type SnapshotUser = {
+  login: string;
+  avatarUrl: string | null;
+  qualified?: boolean;
+  since: string | null;
+  firstSha: string | null;
+  commits: number;
+  prs: number;
+  issues: number;
+  years?: number[];
+  highlights: ContributorHighlight[];
+};
+
+type ActivitySnapshot = {
+  fetchedAt: string | null;
+  repos: string[];
+  users: Record<string, SnapshotUser>;
+};
+
+const snapshot = activitySnapshot as ActivitySnapshot;
+
 type ContributorOverride = {
   name?: string;
   github?: string | null;
   avatarSrc?: string;
   avatarMode?: string | null;
+  role?: ContributorRole;
+  title?: string;
 };
 
 const CONTRIBUTOR_OVERRIDES: Record<string, ContributorOverride> = {
@@ -291,12 +331,27 @@ function humanizeContributorName(value: string): string {
 
 export type Contributor = {
   id: string;
+  slug: string;
+  serial: number;
   name: string;
   github: string | null;
   avatarSrc: string | null;
   avatarMode: string | null;
+  role: ContributorRole;
+  title: string | null;
   years: number[];
   latestYear: number;
+  earliestYear: number;
+  since: string;
+  firstSha: string | null;
+  sealSeed: string;
+  stats: {
+    commits: number;
+    prs: number;
+    issues: number;
+    total: number;
+  };
+  highlights: ContributorHighlight[];
 };
 
 const contributorMap = new Map<
@@ -337,32 +392,224 @@ Object.entries(CONTRIBUTORS_BY_YEAR).forEach(([year, slugs]) => {
   });
 });
 
-export const contributors: Contributor[] = Array.from(contributorMap.values())
-  .map((item) => {
-    const override = CONTRIBUTOR_OVERRIDES[item.id] || {};
-    const years = Array.from(item.years).sort((a, b) => b - a);
-    const github = Object.prototype.hasOwnProperty.call(override, "github")
-      ? (override.github ?? null)
-      : (item.github ?? null);
+// Build lookup of already-mapped GitHub logins so org-wide qualified contributors
+// merge cleanly into existing manual entries without duplicates.
+const existingIdByGithub = new Map<string, string>();
+contributorMap.forEach((item) => {
+  const override = CONTRIBUTOR_OVERRIDES[item.id] || {};
+  const gh = Object.prototype.hasOwnProperty.call(override, "github")
+    ? (override.github ?? null)
+    : (item.github ?? null);
+  if (gh) {
+    existingIdByGithub.set(gh.toLowerCase(), item.id);
+  }
+});
 
-    return {
-      id: item.id,
-      name: override.name || humanizeContributorName(item.displaySlug),
-      github,
-      avatarSrc: override.avatarSrc || null,
-      avatarMode: override.avatarMode || null,
-      years,
-      latestYear: years[0],
-    };
-  })
+// Auto-merge qualified contributors discovered across all public IvorySQL org repos
+Object.values(snapshot.users).forEach((activity) => {
+  if (!activity.qualified || !activity.login) return;
+  const loginLower = activity.login.toLowerCase();
+  const normalizedLogin = normalizeContributorId(activity.login);
+  const canonicalFromAlias = CONTRIBUTOR_ALIASES[normalizedLogin];
+  const matchedId =
+    existingIdByGithub.get(loginLower) ||
+    (canonicalFromAlias && contributorMap.has(canonicalFromAlias)
+      ? canonicalFromAlias
+      : null) ||
+    (contributorMap.has(normalizedLogin) ? normalizedLogin : null);
+
+  const activityYears =
+    activity.years && activity.years.length > 0
+      ? activity.years
+      : activity.since
+        ? [Number(activity.since.slice(0, 4))]
+        : [new Date().getFullYear()];
+
+  if (matchedId) {
+    const existing = contributorMap.get(matchedId)!;
+    activityYears.forEach((y) => {
+      if (y >= 2020 && y <= 2030) existing.years.add(y);
+    });
+    if (!existing.github) {
+      existing.github = activity.login;
+    }
+    return;
+  }
+
+  const newId = canonicalFromAlias || normalizedLogin;
+  const yearsSet = new Set<number>();
+  activityYears.forEach((y) => {
+    if (y >= 2020 && y <= 2030) yearsSet.add(y);
+  });
+  if (yearsSet.size === 0) yearsSet.add(new Date().getFullYear());
+
+  contributorMap.set(newId, {
+    id: newId,
+    displaySlug: activity.login,
+    github: activity.login,
+    years: yearsSet,
+    slugScore: slugBeautyScore(activity.login),
+  });
+  existingIdByGithub.set(loginLower, newId);
+});
+
+function toUrlSlug(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function resolveRole(overrideRole: ContributorRole | undefined): ContributorRole {
+  return overrideRole || "Contributor";
+}
+
+const rawContributors = Array.from(contributorMap.values()).map((item) => {
+  const override = CONTRIBUTOR_OVERRIDES[item.id] || {};
+  const years = Array.from(item.years).sort((a, b) => b - a);
+  const earliestYear = years[years.length - 1];
+  const github = Object.prototype.hasOwnProperty.call(override, "github")
+    ? (override.github ?? null)
+    : (item.github ?? null);
+
+  const activity = github
+    ? snapshot.users[github.toLowerCase()] || null
+    : null;
+
+  const commits = activity?.commits ?? 0;
+  const prs = activity?.prs ?? 0;
+  const issues = activity?.issues ?? 0;
+  const total = commits + prs + issues;
+  const role = resolveRole(override.role);
+  const since = activity?.since || String(earliestYear);
+  const firstSha = activity?.firstSha || null;
+  const name = override.name || humanizeContributorName(item.displaySlug);
+
+  return {
+    id: item.id,
+    slugBase: toUrlSlug(github || item.id) || item.id,
+    name,
+    github,
+    avatarSrc: override.avatarSrc || activity?.avatarUrl || null,
+    avatarMode: override.avatarMode || null,
+    role,
+    title: override.title || null,
+    years,
+    latestYear: years[0],
+    earliestYear,
+    since,
+    firstSha,
+    sealSeed: firstSha || github || item.id,
+    stats: {
+      commits,
+      prs,
+      issues,
+      total,
+    },
+    highlights: activity?.highlights ?? [],
+  };
+});
+
+// Assign chronological serial numbers (earliest contributors get lower numbers)
+const serialOrder = [...rawContributors].sort((left, right) => {
+  if (left.earliestYear !== right.earliestYear) {
+    return left.earliestYear - right.earliestYear;
+  }
+  if (left.since !== right.since) {
+    return left.since.localeCompare(right.since);
+  }
+  if (right.stats.total !== left.stats.total) {
+    return right.stats.total - left.stats.total;
+  }
+  return left.id.localeCompare(right.id);
+});
+
+const serialById = new Map<string, number>();
+serialOrder.forEach((item, index) => {
+  serialById.set(item.id, index + 1);
+});
+
+// Deduplicate URL slugs safely
+const usedSlugs = new Set<string>();
+const slugById = new Map<string, string>();
+serialOrder.forEach((item) => {
+  let candidate = item.slugBase;
+  if (usedSlugs.has(candidate)) {
+    candidate = `${item.slugBase}-${serialById.get(item.id)}`;
+  }
+  usedSlugs.add(candidate);
+  slugById.set(item.id, candidate);
+});
+
+const ROLE_WEIGHT: Record<ContributorRole, number> = {
+  "PMC Member": 0,
+  Committer: 1,
+  "Significant Contributor": 2,
+  Contributor: 3,
+};
+
+export const contributors: Contributor[] = rawContributors
+  .map((item) => ({
+    id: item.id,
+    slug: slugById.get(item.id) || item.id,
+    serial: serialById.get(item.id) || 1,
+    name: item.name,
+    github: item.github,
+    avatarSrc: item.avatarSrc,
+    avatarMode: item.avatarMode,
+    role: item.role,
+    title: item.title,
+    years: item.years,
+    latestYear: item.latestYear,
+    earliestYear: item.earliestYear,
+    since: item.since,
+    firstSha: item.firstSha,
+    sealSeed: item.sealSeed,
+    stats: item.stats,
+    highlights: item.highlights,
+  }))
   .sort((left, right) => {
-    if (right.latestYear !== left.latestYear)
+    if (ROLE_WEIGHT[left.role] !== ROLE_WEIGHT[right.role]) {
+      return ROLE_WEIGHT[left.role] - ROLE_WEIGHT[right.role];
+    }
+    if (right.stats.total !== left.stats.total) {
+      return right.stats.total - left.stats.total;
+    }
+    if (right.latestYear !== left.latestYear) {
       return right.latestYear - left.latestYear;
+    }
     const leftName = left.name.replace(/^@/, "").toLowerCase();
     const rightName = right.name.replace(/^@/, "").toLowerCase();
     return leftName.localeCompare(rightName);
   });
 
-export const contributorYears: number[] = Object.keys(CONTRIBUTORS_BY_YEAR)
-  .map(Number)
-  .sort((a, b) => b - a);
+export const contributorYears: number[] = Array.from(
+  new Set(contributors.flatMap((c) => c.years)),
+).sort((a, b) => b - a);
+
+export const contributorRoles: ContributorRole[] = (
+  [
+    "PMC Member",
+    "Committer",
+    "Significant Contributor",
+    "Contributor",
+  ] as ContributorRole[]
+).filter((role) => contributors.some((item) => item.role === role));
+
+export const contributorsSnapshotFetchedAt: string | null = snapshot.fetchedAt;
+
+export function formatSerial(serial: number): string {
+  return String(serial).padStart(4, "0");
+}
+
+export function getContributorBySlug(slug: string): Contributor | undefined {
+  const normalized = slug.toLowerCase();
+  return contributors.find(
+    (item) =>
+      item.slug.toLowerCase() === normalized ||
+      item.id.toLowerCase() === normalized ||
+      (item.github && item.github.toLowerCase() === normalized),
+  );
+}
