@@ -1,0 +1,161 @@
+---
+slug: "postgresql-user-control-msmr"
+title: "How Can Users Regain Control of PostgreSQL from the Cloud?"
+date: "2026-10-28"
+author: "Álvaro Hernández"
+category: "PostgreSQL"
+image: "/images/blog/covers/postgresql-user-control-msmr.webp"
+tags: ["PostgreSQL", "Self-Hosting", "DBaaS", "Data Sovereignty"]
+description: "Adapted from Álvaro Hernández’s HOW 2026 talk on self-hosted and managed PostgreSQL, data sovereignty, the MSMR manifesto, and open-source automation."
+---
+
+**Introduction:** PostgreSQL is known for being open and flexible. When it runs as a managed service, do users still have enough control over the underlying environment, extensions, and data? In his HOW 2026 talk “Make Postgres Yours Again,” Álvaro Hernández, founder of OnGres and creator of StackGres, discussed how PostgreSQL deployment evolved from traditional self-hosting to managed cloud databases, and the trade-offs among convenience, cost, and independent control. He also introduced the MSMR manifesto, “My Server, My Rules,” and explored how open-source automation could give users an experience similar to managing a cloud database on their own infrastructure.
+
+Why are more developers and businesses choosing PostgreSQL? Its features, extension ecosystem, reliability, and active community all matter. In Álvaro's view, openness is more fundamental.
+
+Openness means more than access to the source code. It gives users the freedom to choose where they run PostgreSQL, install the components they need, and use the database as they see fit without depending on permission from a particular vendor.
+
+Even as managed database services have become more common, the PostgreSQL engine remains open source. Users can nonetheless face limits on how much control they have over the environment where it runs. The speaker asked whether it was possible to combine the convenience of a managed service with the autonomy of self-hosting.
+
+## 1. How PostgreSQL deployment evolved: from self-hosting to infrastructure as code
+
+Álvaro began by reviewing how PostgreSQL deployment and management have evolved. Traditional self-hosting, infrastructure as code (IaC), and database as a service (DBaaS) are three approaches that coexist today. Each new approach has left room for the previous ones.
+
+### 1. Self-hosting brings control and operational responsibility
+
+In a traditional self-hosted deployment, users choose their own servers, virtual machines, or data center, install the operating system, PostgreSQL, and other tools, and decide how to run the database.
+
+This approach is flexible. Running PostgreSQL reliably in production, however, requires more than installing the database software. PostgreSQL is the core of a larger system. A production deployment usually needs supporting components and processes such as:
+
+- **High availability and failover** to restore service after a node fails.
+- **Connection pooling** to manage database connections and reduce connection overhead.
+- **Backups and point-in-time recovery (PITR)** to meet data recovery needs.
+- **Monitoring and alerting** to observe database health and detect issues in time.
+- **WAL archiving** to support ongoing recovery and backups.
+- **Version upgrades** to plan and carry out database updates.
+
+![Production PostgreSQL requires high availability, connection pooling, backups, monitoring, WAL archiving, and upgrades](/images/blog/postgresql-user-control-msmr/figure-1.webp)
+
+These components often have their own configuration, dependencies, and maintenance requirements. The operations team must understand PostgreSQL and the tools around it. Self-hosting gives users extensive control and requires substantial technical expertise and ongoing operations work.
+
+### 2. Infrastructure as code increases automation, while environments still differ
+
+Infrastructure automation tools such as Ansible, Terraform, Chef, and Puppet gradually became widespread. IaC lets teams store deployment configurations as code, put them under version control, review them, and run them repeatedly.
+
+This significantly improves on manual deployment. Yet even when teams use the same deployment code, differences in networking, server settings, package versions, and dependency state can affect the outcome. Stable, reproducible deployments still require engineering practices and expertise beyond the code itself.
+
+### 3. Convenience has driven adoption of DBaaS
+
+Managed cloud databases offer a different experience. Users can create PostgreSQL instances through a console, command-line tool, or API and use the cloud platform's automated management.
+
+Álvaro explicitly acknowledged the value of managed databases and said he often recommends services such as RDS. Compared with building a complete stack oneself, managed services reduce the effort needed to provision and manage databases.
+
+He identified one reason in particular for the market's preference for managed services: **convenience**.
+
+That convenience comes primarily from software automation. It allows cloud services to provision and manage databases quickly without an operator having to perform each task manually. That raises the next question. If software creates that convenience, could it bring comparable capabilities to self-hosted deployments?
+
+## 2. The trade-offs of convenience: cost, permissions, and data sovereignty
+
+The choice between self-hosting and a managed service depends on the situation. They make different trade-offs around cost, deployment location, system permissions, and the freedom to migrate.
+
+![The talk compares self-hosted PostgreSQL with managed DBaaS](/images/blog/postgresql-user-control-msmr/figure-2.webp)
+
+The talk considered several dimensions:
+
+- **Cost.** Self-hosting may reduce infrastructure spending, but users also bear the cost of deployment, monitoring, backups, maintenance, and incident response. Managed services include some management capabilities in the price.
+- **Deployment location.** Self-hosted deployments can run in local data centers, on cloud servers, or in other environments. Managed services are available in the regions the provider offers.
+- **Data sovereignty.** Self-hosting usually gives users greater control over infrastructure. With a managed service, users also need to consider the provider's jurisdiction, where the data is stored, and how it can be accessed.
+- **Low-level access and tool installation.** Self-hosting can offer more complete access to the operating system and let users install tools and extensions as needed. Managed services usually restrict these capabilities, though the extent varies by product.
+- **Replication and migration.** Self-hosted environments usually allow users to configure WAL, physical replication, and related management tools directly. Support for replication interfaces and migration varies across managed platforms, and some proprietary features can make moving away more difficult.
+
+### Two AWS cost comparisons
+
+To illustrate differences in infrastructure costs, Álvaro presented two AWS pricing examples.
+
+**First, a comparison of single instances.** The on-demand figures in the slides put an EC2 `m8g.8xlarge` instance running self-hosted PostgreSQL at about $1,077 per month. An RDS `db.m8g.8xlarge` instance was about $2,016 per month, or about 1.87 times the EC2 price, roughly 87% higher.
+
+![Monthly single-instance price example from the talk: EC2 at $1,077 and RDS at $2,016](/images/blog/postgresql-user-control-msmr/figure-3.webp)
+
+**Second, a comparison of three-node deployments.** The self-hosted EC2 setup in the slides used three `m8gd.8xlarge` instances with local NVMe storage and cost about $4,143 per month. The RDS setup used for comparison used `db.m8gd.8xlarge` instances, Multi-AZ, and io2 storage, and cost about $19,490 per month, around 4.7 times as much.
+
+![Monthly three-node price example from the talk: EC2 at $4,143 and RDS at $19,490](/images/blog/postgresql-user-control-msmr/figure-4.webp)
+
+The designs use different storage architectures. Local NVMe and io2 storage differ in performance metrics, durability, and how they handle failures. The quoted IOPS figures alone cannot establish that real PostgreSQL application performance would improve by the same proportion.
+
+Local EC2 instance storage is ephemeral. Data stored there may be lost when the lifetime of the instance store ends. The speaker emphasized that self-hosted designs need PostgreSQL streaming replication, deployment across availability zones, and backups to protect data. Replicas cannot replace independent backups.
+
+The figures are examples from the slides. They do not provide full details on regions, billing durations, or all cost components. They illustrate differences in resource costs across configurations, and do not represent current quotes or a complete total cost of ownership (TCO) comparison.
+
+### Data sovereignty deserves particular attention
+
+Of these trade-offs, Álvaro singled out data sovereignty.
+
+Where is the data actually stored? Which jurisdiction's laws apply? Under what conditions might the provider access the data? Can the organization obtain, verify, and migrate its data independently? These questions are becoming more important as cross-border operations, regulation, and data protection requirements evolve.
+
+The slides also mentioned the US CLOUD Act and regulations concerning data residency. The physical storage location, the laws that apply to the provider, and its obligations concerning access to data are separate questions. Storing data locally does not eliminate all compliance risk, and using a cloud service does not mean users lose all control over their data.
+
+The talk then asked a more concrete question. What control should users who run PostgreSQL be guaranteed?
+
+## 3. The MSMR manifesto: My Server, My Rules
+
+Álvaro presented **MSMR (My Server, My Rules)**, a manifesto setting out eight principles he believes PostgreSQL services should respect.
+
+The manifesto is the speaker's own initiative. It is not an official PostgreSQL community specification. Its focus is on users retaining as much control as possible over their operating environment and data, whether the database runs on infrastructure they own or in the cloud.
+
+![Eight principles in the My Server, My Rules manifesto](/images/blog/postgresql-user-control-msmr/figure-5.webp)
+
+1. **Access to PostgreSQL source code.** Users should be able to understand the database software they use and where its source code comes from.
+2. **Operating system access.** Users should be able to inspect the underlying environment for diagnostics and troubleshooting.
+3. **Freedom to install tools.** Users should be allowed to install system-level administration, monitoring, and troubleshooting tools as needed.
+4. **Freedom to install extensions.** Users should have options beyond a provider's predefined extension list.
+5. **Unrestricted database superuser access.** Users should retain the ability to administer their PostgreSQL instance fully.
+6. **Access to replication streams.** Users should be able to access and use database replication and change streams without being confined to the interfaces of a single platform.
+7. **Access to backups.** Users should be able to access, inspect, and verify their backups, including running restore tests when needed, without relying solely on a provider's assurance that a backup can be used.
+8. **Freedom to migrate.** Users should be able to move the database to another environment without technical restrictions or platform dependencies making it hard to leave.
+
+The original slide labels the seventh principle “Backups – access rights.” The focus is on being able to access and verify backups. The speaker also stressed that a backup is more dependable if users can actually test a restore.
+
+These principles offer one way to evaluate a database service's openness. They do not rule out using existing managed databases. Using an open-source database engine and having full control over how that database runs are two separate things.
+
+## 4. Open-source automation: can it bring cloud convenience to self-hosting?
+
+If software automation accounts for most of the convenience of managed cloud databases, can open-source technology also reduce the work of running a self-hosted PostgreSQL deployment?
+
+Álvaro said it can. In his view, over more than a decade, the tools around PostgreSQL have developed into a stronger foundation for automated deployment and operations.
+
+![Timeline of open-source PostgreSQL automation shown in the talk](/images/blog/postgresql-user-control-msmr/figure-6.webp)
+
+The talk outlined a rough timeline:
+
+- **Around 2015 and the following years.** PgBouncer, Patroni, and pgBackRest developed capabilities for connection pooling, high availability, backup, and recovery. The slides group them as early building blocks, without implying that all had mature releases before 2015.
+- **Around 2018.** Projects from Crunchy and Zalando were examples of emerging Kubernetes operators for PostgreSQL.
+- **Around 2019–2020.** Automation projects such as Autobase and Pigsty expanded the options for managing PostgreSQL with Ansible.
+- **Around 2021–2022.** Modern Kubernetes operators such as CloudNativePG (CNPG) and StackGres continued to improve cluster deployment, recovery, and lifecycle management.
+
+The timeline charts how open-source PostgreSQL operations capabilities broadened over time. It does not establish exact dates for first releases or for when each tool matured.
+
+### Kubernetes is powerful, and some teams need other options
+
+Álvaro spoke positively about running databases on Kubernetes. He has worked on StackGres and also contributed to building the Data on Kubernetes community.
+
+Kubernetes can abstract infrastructure behind a common API. Operators can automate deployment, management, and failure handling for databases. Kubernetes itself also takes time to learn and operate.
+
+Database administrators may be unfamiliar with Kubernetes, and platform engineers who know Kubernetes may be unfamiliar with PostgreSQL internals. Running a production database reliably still requires expertise and cooperation across those fields.
+
+Kubernetes-based database automation is therefore a mature option for some teams. Teams that do not want to introduce Kubernetes still need alternatives.
+
+## 5. Looking ahead: building your own PostgreSQL cloud
+
+At the end of the talk, Álvaro previewed an open-source technology then in preparation. Its aim was to let users build an automated PostgreSQL service environment on infrastructure they own.
+
+![The talk previews building your own PostgreSQL cloud on Linux](/images/blog/postgresql-user-control-msmr/figure-7.webp)
+
+The proposed system would run directly on Linux hosts without requiring teams to deploy Kubernetes first. It would provide centralized management and rapid database cluster creation, while preserving the freedom to install extensions, control the underlying environment, and manage data.
+
+The speaker hoped to combine the benefits of the two models: fast provisioning comparable to a cloud database, with users deciding where the database runs, which components it uses, and how they manage and migrate their data.
+
+The talk did not disclose a project name, repository URL, or full technical details. Descriptions such as creating a cluster “in a few seconds” were expectations presented in the talk and do not constitute independently verified performance results. “Coming soon” likewise describes the announcement at HOW 2026, rather than the project's status at the time this article was published.
+
+As AI applications develop rapidly, automated provisioning and flexible database configuration are receiving more attention. For developers and automated systems alike, it remains worth exploring how to make deployment and operations easier while preserving control of data and the environment where it runs.
+
+The theme of “Make Postgres Yours Again” goes beyond choosing between self-hosting and managed cloud services. It asks how users can benefit from automation while retaining the openness and freedom of choice they have with PostgreSQL.

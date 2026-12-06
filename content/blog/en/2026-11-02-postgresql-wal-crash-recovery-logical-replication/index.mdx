@@ -1,0 +1,208 @@
+---
+slug: "postgresql-wal-crash-recovery-logical-replication"
+title: "Inside PostgreSQL WAL: From Crash Recovery to Logical Replication"
+date: "2026-11-02"
+author: "Bruce Momjian"
+category: "PostgreSQL"
+image: "/images/blog/covers/postgresql-wal-crash-recovery-logical-replication.webp"
+tags: ["PostgreSQL", "WAL", "Crash Recovery", "Replication"]
+description: "Adapted from Bruce Momjian’s HOW 2026 talk, this article uses pg_walinspect and demonstrations to show how WAL supports crash recovery, point-in-time recovery, physical replication, and logical replication."
+---
+
+**Introduction:** This article is adapted from Bruce Momjian's keynote and slides, “The Wonderful World of WAL,” at HOW 2026.
+
+The write-ahead log (WAL) is a core PostgreSQL mechanism. It is closely involved in recovery after an unexpected shutdown, point-in-time recovery (PITR), physical streaming replication, and logical replication. At HOW 2026, PostgreSQL core developer Bruce Momjian used `pg_walinspect` and a series of experiments to explain the internal structure of WAL records and how PostgreSQL uses them for recovery and replication.
+
+Think of WAL as a database change log, though it does not simply store SQL statements. PostgreSQL records operations involving data pages, indexes, transaction state, and other information needed for recovery and replication. One SQL operation can generate multiple types of WAL records. Understanding how those records are created, made durable, and replayed helps explain data reliability and replication in PostgreSQL.
+
+## 1. What is WAL?
+
+The basic idea behind WAL is to make the records needed to recover an update durable before persisting the modified data pages to disk. If the database stops unexpectedly before some pages are written, PostgreSQL can still recover committed changes by replaying the WAL.
+
+In the talk, Bruce reviewed several WAL milestones:
+
+| Year | PostgreSQL version | Key capability |
+| --- | --- | --- |
+| 2001 | 7.1 | Introduced WAL for crash recovery |
+| 2005 | 8.0 | Introduced point-in-time recovery (PITR) |
+| 2010 | 9.0 | Introduced streaming physical replication |
+| 2014 | 9.4 | Introduced replication slots |
+| 2017 | 10 | Introduced built-in publication and subscription for logical replication |
+
+WAL first supported crash recovery, then became a foundation for other PostgreSQL capabilities, including backup recovery and replication.
+
+## 2. Inspecting WAL: what does it record?
+
+The PostgreSQL `pg_walinspect` extension lets you inspect individual WAL records:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_walinspect;
+```
+
+Bruce grouped and counted WAL records by resource manager and record type. Common records include:
+
+| Resource manager | Operations and examples |
+| --- | --- |
+| Btree | B-tree index maintenance, including `INSERT_LEAF` and `SPLIT_R` |
+| Heap | Table data operations, including `INSERT`, `UPDATE`, and `DELETE` |
+| Heap2 | Other heap operations, including `MULTI_INSERT` and `PRUNE_ON_ACCESS` |
+| Transaction | Transaction commits and related operations, including `COMMIT` |
+| Storage | Storage file creation, including `CREATE` |
+| Standby | Information for hot standby and transaction state, including `LOCK` and `RUNNING_XACTS` |
+| Pg_wal | Checkpoints and full-page images, including `CHECKPOINT_ONLINE` and `FPI` |
+
+These records include row changes alongside information needed for index maintenance, transaction state, and other database operations.
+
+### What do CREATE TABLE, INSERT, UPDATE, and DELETE record?
+
+Bruce first created a table:
+
+```sql
+CREATE TABLE wal_test (x INTEGER PRIMARY KEY);
+```
+
+He then inspected the corresponding records with `pg_walinspect`. In this example, the `PRIMARY KEY` creates an index, so the operation changes the system catalogs and generates WAL records associated with Btree, Heap, Storage, and transaction commit operations.
+
+In the subsequent experiments, `INSERT`, `UPDATE`, and `DELETE` produced corresponding data-change and transaction records. Some operations also involved B-tree index maintenance. DML does not always generate index WAL. Whether an index is updated depends on factors such as which indexes the table has, which columns the update touches, and whether it can use HOT UPDATE. A `DELETE` also does not necessarily remove the corresponding index entries from the index immediately.
+
+### Two specific experiments
+
+The first was `wal_level = logical`. At the `logical` setting, PostgreSQL records the additional information needed for logical decoding and replication. The talk also showed `FPI_FOR_HINT` records. These are associated with page hint bits and full-page images. Their appearance does not make them row-change records exclusive to logical replication and does not establish that WAL volume will always rise substantially.
+
+The second involved an `UNLOGGED` table. Bruce changed the test table to `UNLOGGED`, then looked for WAL from an insertion. Ordinary data modifications to this kind of table are not logged in the same way as they are for a regular persistent table, so the experiment did not find the expected insertion record. Some operations associated with the table can still produce WAL. The contents of an `UNLOGGED` table cannot rely on WAL to recover after a crash.
+
+## 3. Crash recovery: how does PostgreSQL recover data that was not flushed?
+
+During normal operation, PostgreSQL may first modify pages in shared buffers and write them back to the data files later. Transaction durability depends on flushing the associated WAL records first. If the database or operating system suddenly stops, the data files on disk may not yet reflect all committed changes.
+
+Crash recovery replays WAL from the appropriate checkpoint to bring the data files back to a consistent state. It addresses inconsistencies caused by an unexpected shutdown. Its ability to repair physical storage damage is limited.
+
+Bruce demonstrated the process with two inserts.
+
+**First, compare the state before and after a checkpoint.** Bruce inserted a test row:
+
+```sql
+INSERT INTO crash_test VALUES ('PostgreSQL is awesome.');
+```
+
+In the demonstration environment, a file search found the text under `$PGDATA/pg_wal` before it could find it in data files under `$PGDATA/base`. After `CHECKPOINT`, the dirty pages were written back and the text also appeared in the data files.
+
+WAL is a binary log, and not all data can be found as plain text in the way shown here. The experiment demonstrates the ordering between making WAL durable and flushing data pages.
+
+**Second, simulate an unexpected shutdown.** Bruce inserted another row:
+
+```sql
+INSERT INTO crash_test VALUES ('Long live relational systems!');
+```
+
+Before the relevant data page was written to disk, he simulated a crash with an immediate stop and restarted PostgreSQL. During startup, PostgreSQL read and replayed the WAL. After recovery, the newly inserted row was still visible to a query.
+
+The experiment shows why WAL matters. As long as the committed transaction's WAL needed for recovery has been made durable, PostgreSQL can recover the change on restart even if the latest data page had not been flushed.
+
+## 4. Point-in-time recovery: how base backups and WAL archives work together
+
+Crash recovery restores the current database instance after an unexpected stop. Point-in-time recovery (PITR) also uses a base backup and continuous WAL archiving to restore a target state within the range covered by available WAL.
+
+`pg_basebackup` can create a base backup while the database is running. Because writes can continue during the backup, the copied physical files may not represent a single consistent point in time. During recovery, PostgreSQL replays the corresponding WAL to make the state consistent. It can then continue replaying archived WAL to advance the database to a later point.
+
+### The recovery procedure shown in the talk
+
+1. Set `archive_mode = on` and configure `archive_command` so completed WAL segments can be archived.
+2. Create a base backup with `pg_basebackup`.
+3. Insert test rows at different times. Switch WAL segments to confirm what has been archived.
+4. In the demonstration environment, delete the original data directory to simulate a situation requiring recovery from backup.
+5. Restore the base backup. Configure how PostgreSQL retrieves archived WAL, create `recovery.signal`, and start the database.
+6. PostgreSQL replays the required WAL until it reaches the configured target, or the end of available WAL if no target is specified.
+
+One detail can be confusing. `recovery.signal` is a signal file that activates recovery mode. Recovery parameters belong in the PostgreSQL configuration file, for example:
+
+```ini
+restore_command = 'cp /path/to/archive/%f %p'
+# To recover to a particular point in time, optionally set:
+# recovery_target_time = '2026-10-28 10:00:00'
+```
+
+Then create an empty `recovery.signal` file in the data directory. The path and timestamp above illustrate the configuration. They are illustrative values rather than the actual parameters used in the talk.
+
+Bruce's live demonstration did not specify a `recovery_target_time`. It recovered through the end of the available WAL and brought back test records written both before and after the base backup completed.
+
+When recovery finishes and the database enters a new read-write history, PostgreSQL creates a new timeline to distinguish the recovery branches and avoid confusing them with the earlier WAL history.
+
+## 5. Physical replication: keeping another database replaying WAL
+
+Physical replication and PITR share a similar foundation. A base backup establishes the initial physical database state, and WAL replay advances it. The two serve different purposes.
+
+PITR restores a historical state. Physical replication keeps another PostgreSQL instance following the primary. Whether they run on the same machine does not define the difference.
+
+### How is a physical standby created?
+
+In the talk, Bruce used `pg_basebackup` to create the standby data directory, configured the connection to the primary, and started the standby. Common configuration elements include:
+
+- **`primary_conninfo`** supplies parameters for connecting to the primary and receiving WAL.
+- **`standby.signal`** indicates that this instance should start in standby mode.
+- **Archive retrieval configuration**, as needed, lets the standby read available archived WAL.
+
+After initial recovery, the standby can continue receiving WAL from the primary over the network and replaying it into local data files.
+
+Bruce then inserted and updated rows and dropped a table on the primary, observing the results on the standby. If hot standby queries are enabled, clients can run read-only queries and see changes the standby has replayed. Replication normally introduces some delay, and changes are not guaranteed to be visible the instant they happen on the primary.
+
+After a table is dropped on the primary and the standby replays the corresponding WAL, another query against the table on the standby fails. The demonstration shows that physical replication transfers and replays underlying changes to the database. It does not rerun the user's original SQL statements.
+
+## 6. Logical replication: extracting row-level changes from WAL
+
+Physical replication synchronizes physical database changes and normally starts from a physical backup. Logical replication uses **logical decoding** to extract row-level changes suitable for replication from WAL and send them to the subscriber.
+
+The subscriber need not be a new, empty cluster. The publisher and subscriber can be independently initialized PostgreSQL instances as long as their relevant table structures meet replication requirements.
+
+### Setting up a publication and subscription
+
+Bruce used a simple example:
+
+1. On the publisher, create the tables to replicate and a publication.
+2. On the subscriber, create a compatible target table structure.
+3. Set the publisher's `wal_level` to `logical` and satisfy its other configuration requirements for logical replication.
+4. Create a subscription on the subscriber to connect to the publisher's publication.
+5. By default, the subscription synchronizes existing table data first, then continues receiving incremental changes decoded from WAL.
+
+Initial synchronization generally copies data at the logical level rather than copying the physical files of an entire cluster. If the data is already in place, subscription parameters can control whether the initial copy runs.
+
+Subsequent publisher changes such as `INSERT`, `UPDATE`, and `DELETE` that match the publication rules can be sent as logical changes. These are neither the original SQL statements nor the binary pages on disk.
+
+### More flexible replication topologies
+
+Bruce showed several ways to distribute data with logical replication, including one-to-many, many-to-one, and routing based on different tables, partitions, or row filters. Additional design can also establish two-way publications and subscriptions, or even route data based on conditions such as whether rows are odd or even.
+
+Two-way replication does not automatically make a system safe to use as an active-active architecture in all circumstances. A real deployment must account for conflicting writes, changes being replicated in loops, sequences, and other consistency issues. In particular, if both sides can modify the same data, the design must include an appropriate conflict-handling strategy.
+
+### Migration across major versions
+
+Logical replication works with row changes at the logical level, so it can support particular synchronization and migration scenarios across major PostgreSQL versions, such as a migration from PostgreSQL 15 to 16.
+
+Logical replication does not cover every part of a database upgrade. Table definitions, extension compatibility, sequence state, and some database objects need separate handling.
+
+## 7. Replication slots: retaining WAL that consumers still need
+
+PostgreSQL cannot keep every WAL segment indefinitely. It recycles or reuses WAL files that are no longer needed based on factors such as checkpoints, archiving status, and retention settings.
+
+If a standby or a logical subscriber cannot receive changes for a long period because of a network failure, the primary may recycle WAL that it has not yet consumed. If those required records are missing when it reconnects, replication may not be able to continue.
+
+A replication slot tracks the WAL position a replication consumer needs and helps the primary retain the relevant WAL.
+
+- **Physical replication slots** are usually created by an administrator on the primary and referenced by the standby through a setting such as `primary_slot_name`. Options in related backup tools can also help create them.
+- **Logical replication slots** are usually created automatically on the publisher when a subscription is set up using built-in PostgreSQL publication and subscription. They use an appropriate logical-decoding output plugin, such as `pgoutput`.
+
+It is not safe to assume that a replication slot can retain WAL indefinitely. A slot that remains inactive for a long time can cause WAL to accumulate and fill the disk. Administrators need to monitor slot status and retained WAL and consider settings such as `max_slot_wal_keep_size` according to the workload.
+
+Replication slots therefore help make replication reliable and require ongoing operational management.
+
+## Conclusion
+
+Bruce Momjian's demonstrations showed how WAL is used across PostgreSQL:
+
+- **Crash recovery** replays changes that data files have not yet captured to restore a consistent database state.
+- **Point-in-time recovery** combines a base backup with archived WAL to reach a particular historical state.
+- **Physical replication** continually receives and replays WAL on a standby to follow changes on the primary.
+- **Logical replication** decodes row-level changes from WAL and distributes them through publications and subscriptions.
+- **Replication slots** track consumers' progress to help keep the WAL they still need from being recycled too early.
+
+These capabilities share a log foundation while serving different recovery, replication, and operational needs. Knowing how WAL records changes and when it is written, archived, replayed, and retained helps explain PostgreSQL reliability and high availability.

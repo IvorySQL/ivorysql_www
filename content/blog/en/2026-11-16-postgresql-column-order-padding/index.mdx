@@ -1,0 +1,461 @@
+---
+slug: "postgresql-column-order-padding"
+title: "Can Column Order Cut PostgreSQL Table Storage by About 20%?"
+date: "2026-11-16"
+author: "Charly Batista"
+category: "PostgreSQL"
+image: "/images/blog/covers/postgresql-column-order-padding.webp"
+tags: ["PostgreSQL", "Data Modeling", "Storage", "Performance"]
+description: "At HOW 2026, Charly Batista explained heap pages, HOT updates, and alignment, then showed how reordering columns affected PostgreSQL main fork size in two tests."
+---
+
+Adding memory, upgrading CPUs, and moving to faster storage are often the first options people consider when tuning a database.
+
+Hardware upgrades generally require more investment. With data volumes continuing to grow, relying solely on added compute and storage may be less economical than other options.
+
+Could a change to the database design reduce storage and potentially improve reads and writes without new hardware?
+
+At HOW 2026 (HighGo Open World), Charly Batista presented “Reducing Costs and Improving Performance With Data Modeling in Postgres.” The talk covered PostgreSQL's storage internals, including heap files, pages, alignment, and padding. It used measurements to show how column order can affect storage and performance.
+
+In one experiment, rearranging six columns in a newly created table reduced the size of its main data fork from 73 MB to 58 MB, a drop of about 20.5%.
+
+How can a seemingly simple change to column order make that much difference? The answer starts with the way PostgreSQL stores data.
+
+## 1. Why performance tuning goes beyond hardware
+
+Understanding how data modeling affects performance starts with how a computer stores and accesses data.
+
+The storage hierarchy typically includes disk, main memory, CPU caches, and registers.
+
+These layers differ in capacity, access latency, and cost per unit of capacity.
+
+Disks generally offer more capacity at a lower cost per unit, with higher latency. Main memory is faster, and CPU caches and registers provide even lower-latency access.
+
+To process data from storage, a database generally has to bring it into memory and then work with it through the processor's cache hierarchy.
+
+Database performance therefore depends on the way data is accessed, how much data moves, and how effectively caches are used, alongside the CPU's computing capacity.
+
+![Storage hierarchy from CPU registers and caches through main memory to disk](/images/blog/postgresql-column-order-padding/figure-1.webp)
+
+### Sequential and random I/O
+
+Sequential I/O reads data from contiguous or nearly contiguous locations. It often achieves good throughput for workloads that scan large amounts of data.
+
+Random I/O reaches blocks scattered across storage and may issue more independent requests.
+
+Mechanical disks make the difference especially clear because random access adds seek time and rotational delay. Even SSDs and NVMe drives can show differences in throughput, latency, and request overhead between access patterns.
+
+That is one reason the way a database organizes its data can affect queries and storage operations.
+
+Tighter packing can fit the same number of records on fewer pages. Some access patterns may therefore have less data to process.
+
+PostgreSQL's storage structures explain how that works.
+
+## 2. How PostgreSQL organizes and stores data
+
+### 1. Heap files and physical row order
+
+Ordinary PostgreSQL tables typically use heap storage. In this context, a heap is a storage organization that makes no guarantee about physical row order by key. The term has a different meaning from the heap data structure used to implement priority queues.
+
+If you insert rows with IDs 1 through 1,000 in order, those rows may initially appear in that order in physical storage.
+
+PostgreSQL does not guarantee that the order will hold.
+
+As rows are inserted, updated, or deleted, their physical layout can change.
+
+Under multiversion concurrency control (MVCC), PostgreSQL normally creates a new row version on `UPDATE` instead of overwriting the old version in place.
+
+The new version can be written elsewhere on the same page or on a different page.
+
+Physical row order therefore does not guarantee the order of query results.
+
+Use an explicit `ORDER BY` when the result needs a particular order. Insertion order and physical storage location cannot provide that guarantee.
+
+### 2. Pages are PostgreSQL's basic storage unit
+
+PostgreSQL organizes table data into fixed-size pages.
+
+A common PostgreSQL build uses 8 KB pages. The build configuration determines the actual size.
+
+An ordinary heap page has these main parts:
+
+- **Page Header** stores page state and management metadata.
+- **Item Identifiers** are an array of line pointers that locate items within the page.
+- **Free Space** is the part of the page that has not yet been allocated.
+- **Heap Tuples** contain actual row versions and associated information.
+- **Special Space** is reserved for particular page types. Ordinary heap pages generally leave it unused.
+
+The array of line pointers grows from the front of the page, while row data is allocated from the end. Free space sits between the two regions.
+
+When PostgreSQL inserts a row into a page, it can use that free space to store the data and add a line pointer to locate it.
+
+![Heap page layout showing the header, item pointers, free space, tuples, and special space](/images/blog/postgresql-column-order-padding/figure-2.webp)
+
+The same design also affects how PostgreSQL updates rows.
+
+### 3. HOT updates can reduce index maintenance
+
+An update normally creates a new row version.
+
+If every update had to maintain the relevant indexes, frequent `UPDATE` operations could become costly.
+
+PostgreSQL provides heap-only tuple (HOT) updates.
+
+Two conditions generally need to hold:
+
+1. The original page has enough space for the new row version.
+2. The update leaves columns referenced by ordinary indexes unchanged.
+
+When these conditions are met, PostgreSQL can use line pointers and the HOT chain to track row versions, avoiding ordinary index entries for the new version and reducing index maintenance.
+
+Summarizing indexes such as BRIN follow special rules. Whether HOT applies depends on the update.
+
+Free space on the page can therefore affect the cost of some updates.
+
+### 4. Using fillfactor to leave room for updates
+
+For frequently updated tables, consider adjusting `fillfactor`:
+
+```sql
+CREATE TABLE users (
+    id bigint,
+    name text,
+    score integer
+) WITH (fillfactor = 80);
+```
+
+With `fillfactor = 80`, PostgreSQL aims to fill ordinary pages to about 80%, leaving space for later updates.
+
+Keeping new row versions on the same page can make HOT updates more likely.
+
+A lower fillfactor can also make the initial data occupy more pages, increasing storage and scan costs.
+
+Changing the fillfactor of an existing table does not automatically repack pages that have already been written. The change primarily affects subsequent writes and page use.
+
+Pick a setting that fits the update frequency and workload.
+
+## 3. Padding and why column order affects storage
+
+The central topic of the talk was data alignment and padding.
+
+### 1. What is padding?
+
+Different types can have different alignment requirements in memory or inside a database.
+
+On some common platforms, a four-byte integer is aligned on a four-byte boundary, while an eight-byte integer may need an eight-byte boundary.
+
+If adjacent fields do not meet those requirements, the system may insert extra bytes between them.
+
+The extra bytes satisfy alignment requirements rather than storing business data. This is padding.
+
+Consider the C structure from the talk:
+
+```c
+struct {
+    int id;
+    bool isActive;
+    int score;
+    long dtUpdated;
+};
+```
+
+Assume these type sizes:
+
+| Field | Type | Size |
+| --- | --- | --- |
+| id | int | 4 bytes |
+| isActive | bool | 1 byte |
+| score | int | 4 bytes |
+| dtUpdated | long | 8 bytes |
+
+The fields themselves total 4 + 1 + 4 + 8 = 17 bytes.
+
+On a 64-bit platform using the corresponding alignment rules, the structure may occupy 24 bytes.
+
+For example, there may be three bytes of padding between `isActive` and `score` and another four between `score` and `dtUpdated`.
+
+Seventeen bytes of field data would then occupy 24 bytes of storage.
+
+This example shows how padding arises. Under these assumptions, the structure may still occupy 24 bytes after the fields are reordered.
+
+Alignment is a normal mechanism that can help satisfy processor access requirements and improve access efficiency.
+
+The opportunity is to meet those requirements while reducing avoidable padding through field order.
+
+A field's required alignment is separate from the CPU's cache-line size. The layout also depends on the target platform's type definitions and application binary interface (ABI).
+
+![How alignment affects structure padding and memory access](/images/blog/postgresql-column-order-padding/figure-3.webp)
+
+### 2. Padding in PostgreSQL
+
+PostgreSQL must also account for data type alignment when it stores rows.
+
+| Data type | Typical storage characteristics |
+| --- | --- |
+| boolean | Fixed length, 1 byte |
+| smallint (int2) | Fixed length, 2 bytes |
+| integer (int4) | Fixed length, 4 bytes |
+| bigint (int8) | Fixed length, 8 bytes |
+| numeric | Variable length, depends on the value |
+
+Storage size and alignment requirements are separate properties.
+
+PostgreSQL places fields according to each type's internal representation and alignment rules. Some variable-length data can use a more compact representation.
+
+Column order affects where some fields begin.
+
+Interleaving fields with different alignment requirements can introduce extra padding.
+
+A small field followed by a field that needs a larger boundary, for example, may require filler bytes so that the second field starts at the appropriate location.
+
+Grouping fields with similar requirements may save some of that space.
+
+Actual row size also depends on the tuple header, null bitmap, variable-length fields, and mechanisms such as TOAST.
+
+For a type such as `numeric`, the value and internal representation determine storage. A type declaration alone does not tell you how much space each row takes.
+
+Measure the effect of column order on real data to see whether it is useful and how much space it saves.
+
+The aim is a tighter layout that still meets alignment requirements.
+
+## 4. The experiment: about 20% less table storage after reordering columns
+
+To show the effect of padding on PostgreSQL storage, Batista presented a set of tests.
+
+He used two tables with the same business columns and data in different column orders to observe differences in disk usage.
+
+### 1. Original table definition
+
+The first table contained six columns:
+
+```sql
+CREATE TABLE t_queue_item (
+    item_type int2,
+    q_id int8 NOT NULL,
+    is_active boolean,
+    q_item_id int8,
+    q_item_value numeric(10,2),
+    q_item_parent int8
+);
+```
+
+Several `int8` columns were interleaved with `int2`, `boolean`, and `numeric` columns.
+
+That can introduce additional padding between fields.
+
+### 2. Reordering the columns
+
+Batista created a second table with `CREATE TABLE AS SELECT`:
+
+```sql
+CREATE TABLE t_queue_item_good AS
+SELECT
+    q_id,
+    q_item_id,
+    q_item_parent,
+    item_type,
+    is_active,
+    q_item_value
+FROM t_queue_item;
+```
+
+The new order was:
+
+```text
+q_id             int8
+q_item_id        int8
+q_item_parent    int8
+item_type        int2
+is_active        boolean
+q_item_value     numeric
+```
+
+The three `int8` columns are grouped at the start, followed by columns of other types.
+
+This can reduce padding and allow a more compact physical layout.
+
+`CREATE TABLE AS SELECT` writes the data into a new table and does not fully inherit constraints, indexes, defaults, and other definitions from the original.
+
+The demonstration shows a difference in storage between the layouts. A rigorous comparison of read and write performance would also control for indexes, storage settings, data state, and other variables.
+
+### 3. Results: 73 MB versus 58 MB
+
+Batista showed these results for about one million rows:
+
+| Table layout | Main fork size |
+| --- | --- |
+| Original column order | 73 MB |
+| Reordered columns | 58 MB |
+| Space saved | 15 MB |
+| Reduction | About 20.5% |
+
+In this test, the main fork of the new table was roughly one-fifth smaller.
+
+The speaker showed another comparison at a larger scale:
+
+| Table layout | Main fork size |
+| --- | --- |
+| Original column order | 3,724 MB |
+| Reordered columns | 2,930 MB |
+| Space saved | 794 MB |
+| Reduction | About 21.3% |
+
+The absolute difference between the two layouts increased with data volume.
+
+```text
+db1=# SELECT relname,
+    pg  size   pretty (pg  relation  size (relname::TEXT)) as size
+db1-# FROM pg  class
+db1-# WHERE relname like 't  queue  item% ';
+
+relname      | size
+----------
+t_queue_item            |  73  MB
+t_queue_item_good   |  58  MB
+
+t_queue_item            |  3724  MB
+t_queue_item_good   |  2930  MB
+```
+
+These results are consistent with the idea that ordering columns can reduce padding. Small layout decisions can lead to substantial storage differences at scale.
+
+Two qualifications matter.
+
+First, the measurement uses `pg_relation_size`. With no fork specified, it reports the main relation fork. Indexes, the visibility map, the free space map, and TOAST are outside that measurement.
+
+Second, because the experiment created a new table, the results alone are insufficient to attribute the full difference to column order. A controlled test would need to account for other factors that affect storage and performance.
+
+The figures describe this experiment. The savings for another PostgreSQL table may differ.
+
+### 4. What smaller storage can mean
+
+At millions of rows or more, saving even a few bytes per row can make a noticeable difference.
+
+A tighter data layout can also have other benefits:
+
+- The same records may fit on fewer pages.
+- A cache of the same size may hold more useful records.
+- Some scans may need to read and process fewer pages.
+- Read and write overhead may fall in some workloads.
+
+A smaller table does not necessarily reduce overall database costs by the same proportion.
+
+Indexes, WAL, backups, compute, and cloud billing also affect the resources a database uses.
+
+A better data model can save space and give the team additional ways to improve resource use and performance.
+
+## 5. Can a more compact layout improve reads and writes?
+
+Storage savings are the most direct and easiest benefit to measure.
+
+A tighter layout can also improve read and write efficiency under some workloads.
+
+### 1. Accessing fewer pages
+
+PostgreSQL commonly manages table data in 8 KB pages.
+
+All else being equal, smaller rows can let a page hold more records.
+
+Operations that access lots of data, such as sequential scans of an entire table, may then have fewer pages to read and process.
+
+This can reduce I/O.
+
+### 2. Making better use of cache
+
+Some database pages are cached in memory.
+
+If the same records take fewer pages, a cache of limited size may hold more useful data.
+
+For workloads constrained by cache capacity, tighter packing can improve cache utilization and reduce some disk accesses.
+
+The actual gain depends on the access pattern, cache hit rate, and workload.
+
+### 3. Performance differences in the presentation
+
+In addition to comparing storage use, Batista discussed the effect of column layout on reads and writes.
+
+In the tests described and shown in the slides, the original layout took longer to read and write than the reordered layout:
+
+- **Writes** differed by about 26%.
+- **Reads** differed by about 17%.
+
+The speaker connected these differences to additional padding and processing overhead.
+
+The source does not provide complete details of the environment, scripts, run counts, or statistical methods.
+
+These percentages are observations from the presented tests. They are not general estimates of the improvement an application can expect.
+
+The experiment illustrates another factor to consider alongside hardware and SQL execution: how the data is physically laid out.
+
+### 4. Index design also affects data access
+
+The talk also discussed how indexing affects data access alongside column layout.
+
+A PostgreSQL B-tree can quickly locate matching records, but the index is stored separately from the heap.
+
+An ordinary index scan typically visits the index and then follows pointers to the corresponding heap pages.
+
+If the matching rows are scattered across many pages, this can involve random I/O.
+
+Whether an index scan is faster than a sequential scan depends on the query.
+
+For queries that return many rows, the optimizer may prefer a sequential scan. For highly selective queries, an index scan may be more effective. A bitmap heap scan can sometimes make scattered heap access more efficient.
+
+A covering index is one option.
+
+Suppose an application often runs:
+
+```sql
+SELECT name
+FROM users
+WHERE id = 100;
+```
+
+An index could include the projected column:
+
+```sql
+CREATE INDEX idx_users_id_name
+ON users (id) INCLUDE (name);
+```
+
+`INCLUDE` stores the queried `name` value in the index.
+
+PostgreSQL can use an index-only scan when the index type, requested fields, and visibility conditions allow.
+
+PostgreSQL still needs to check whether the row version is visible to the current transaction. If a heap page is not marked all-visible, even an index-only scan may have to visit the heap.
+
+Adding fields enlarges the index and can make writes and updates more expensive.
+
+For example, when the index includes `name`, updating that field generally prevents HOT from avoiding the relevant index maintenance.
+
+The balance between covering indexes and HOT updates depends on the application's read and write patterns.
+
+## 6. Conclusion: data modeling is part of performance tuning
+
+PostgreSQL performance tuning includes query plans, indexes, and database settings.
+
+The data model's physical layout is also worth examining.
+
+Batista started with storage hierarchy and I/O, then discussed PostgreSQL heap files, pages, HOT updates, and field alignment. The experiments showed how column order can affect storage efficiency.
+
+Three conclusions stand out.
+
+1. **Column order can affect PostgreSQL storage.** Data types have different sizes and alignment requirements. A better order can reduce avoidable padding and make rows more compact.
+2. **A tighter layout can affect reads and writes.** More efficient use of pages can reduce I/O or cache pressure in some workloads. Test the actual effect.
+3. **Storage choices interact.** Page management, HOT, fillfactor, indexes, and visibility are related. Tune them for the workload and account for the trade-offs between goals.
+
+PostgreSQL provides tools for measuring these effects:
+
+- Use `pg_relation_size` to measure the table's main fork.
+- Use `pg_table_size` to measure the table and associated storage such as TOAST, excluding ordinary table indexes.
+- Use `pg_total_relation_size` to include relevant indexes in the total.
+- Use `EXPLAIN (ANALYZE, BUFFERS)` to examine query execution and buffer accesses.
+- Evaluate layout, indexes, and storage settings under representative workloads.
+
+For a production table, PostgreSQL has no general `ALTER TABLE` subcommand that changes the existing columns' physical order directly. Changing the order usually means building a new table and migrating the data, or using another table-rebuild approach. Account for data consistency, index and constraint rebuilds, downtime, and other migration risks.
+
+Improving a database does not always require adding resources.
+
+Reexamining how data is organized can reveal opportunities that were previously overlooked.
+
+Understanding how PostgreSQL stores data is an important foundation for improving performance and making better use of resources.

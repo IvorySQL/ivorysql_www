@@ -1,0 +1,272 @@
+---
+slug: "postgresql-mysql-protocol-compatibility"
+title: "When PostgreSQL Speaks MySQL: Designing and Implementing a Protocol Compatibility Layer"
+date: "2026-09-14"
+author: "韩伟博"
+category: "PostgreSQL"
+image: "/images/blog/covers/postgresql-mysql-protocol-compatibility.webp"
+tags: ["PostgreSQL", "MySQL", "Protocol Compatibility", "Database Migration"]
+description: "Weibo Han’s HOW 2026 talk covers MySQL protocol compatibility in the PostgreSQL core, including handshakes, authentication, and binary prepared statements."
+---
+
+This article is adapted from a HOW 2026 talk by Weibo Han, a database R&D engineer at Highgo Software.
+
+## Foreword
+
+When customers migrate between database ecosystems, their main goal is to make as few changes as possible, ideally none. Allowing an application to connect directly to PostgreSQL with its existing JDBC or ODBC driver keeps migration costs to a minimum.
+
+Some proxy solutions translate the MySQL protocol into the PostgreSQL protocol through an intermediary. The approach looks simple, but the additional layer consumes CPU and adds network latency. Its coverage is also incomplete. Most proxies support only the text protocol (`COM_QUERY`) and provide limited support for the binary protocol required by demanding workloads. Without that support, performance can be 20 to 30 times worse.
+
+Based on a talk at the HOW 2026 Open Source Ecosystem Conference and PostgreSQL Summit, this article examines the rationale and technical details behind implementing MySQL protocol compatibility in the PostgreSQL core. It covers authentication, binary protocol support, and the main implementation challenges.
+
+## 1. Why protocol compatibility matters
+
+### 1.1 Main challenges in migrating between database ecosystems
+
+- **Driver compatibility.** Applications are tightly coupled to MySQL through JDBC or ODBC drivers. A direct migration requires rewriting the adapter layer.
+- **SQL dialect differences.** Pagination syntax such as `LIMIT` and `ROWNUM`, string functions, and other features differ significantly between databases.
+- **Operational tooling.** Monitoring, backup, and migration tools often support only one database ecosystem.
+
+### 1.2 Limitations of proxy solutions
+
+| Problem | Effect |
+| --- | --- |
+| Performance cost | Routing traffic through a proxy adds network latency and CPU overhead. |
+| Incomplete feature support | Most implementations support only the text protocol (`COM_QUERY`) and offer limited binary protocol support. |
+| Complex state management | It is difficult to maintain precise transaction and session state across nodes in a distributed environment. |
+
+### 1.3 Goal: Native compatibility in the database core
+
+- **Transparent migration.** Applications connect directly to PostgreSQL without changes to their code or drivers.
+- **No performance loss.** Handle protocol parsing and processing in the core to eliminate the overhead of proxy middleware.
+- **Full coverage.** Support both the MySQL text protocol and the high-performance binary protocol.
+
+## 2. MySQL protocol fundamentals
+
+### 2.1 Packet format
+
+The MySQL protocol runs over TCP. Each packet has two parts.
+
+**Packet header (4 bytes)**
+
+- **Length (3 bytes, little-endian).** Gives the actual size of the payload.
+- **Sequence number (1 byte).** Increments within a request-response cycle to indicate packet order.
+
+**Packet body (variable length)**
+
+- The body contains the message. Its format depends on the command type.
+
+TCP is a stream, so packets can be combined or split in transit. Database protocols therefore include a length field to mark message boundaries.
+
+### 2.2 Main packet categories
+
+| Category | Description |
+| --- | --- |
+| Connection and authentication | `HandshakeV10` for the handshake and `HandshakeResponse` for the authentication response. |
+| Text protocol | `COM_QUERY` executes standard SQL text and is the most common command. |
+| Binary protocol | `COM_STMT_PREPARE` prepares statements and `COM_STMT_EXECUTE` executes them in high-performance workloads. |
+
+### 2.3 Capability negotiation
+
+Negotiating capability flags lets the MySQL protocol adapt dynamically and support extensions.
+
+Both sides confirm the intersection of their capabilities.
+
+```text
+Effective capabilities = Capabilities supported by the server ∩ Capabilities requested by the client
+```
+
+A bitwise AND selects the protocol features that both sides support.
+
+**Exchange**
+
+- **Server init.** The server sends a `HandshakeV10` packet with all the flags it supports.
+- **Client response.** The client parses the flags and returns the ones it wants to enable in `HandshakeResponse`.
+- **Negotiation.** Both sides use a bitwise operation to agree on the flags that govern the rest of the session.
+
+**Key flags**
+
+- `PROTOCOL_41` (`0x00008000`) identifies the modern 4.1 or later protocol.
+- `DEPRECATE_EOF` (`0x01000000`) replaces EOF packets with OK packets.
+- `PLUGIN_AUTH` (`0x00080000`) enables authentication plugins, including `caching_sha2_password`.
+- `CLIENT_SSL` (`0x00000002`) indicates that the client needs an SSL connection.
+
+## 3. Authentication
+
+### 3.1 Connection and handshake sequence
+
+**Step 1. Establish the TCP connection with a three-way handshake.**
+
+- Client → server: SYN requests a connection.
+- Server → client: SYN + ACK acknowledges the request.
+- Client → server: ACK completes the TCP connection.
+
+**Step 2. Perform the database protocol handshake.**
+
+- Server → client: the `HandshakeV10` packet contains the version, random challenge, and capability flags.
+- Client → server: the `HandshakeResponse` packet contains the authentication response, character set, and client capabilities.
+- Server → client: the OK packet confirms that verification succeeded and the connection is established.
+
+After TCP connects, the PostgreSQL client sends the first protocol message, while the MySQL server sends the initial handshake. This difference prevents the two protocols from listening on the same port.
+
+### 3.2 The HandshakeV10 packet
+
+![HandshakeV10 fields, lengths, and how the PostgreSQL compatibility layer populates them](/images/blog/postgresql-mysql-protocol-compatibility/figure-1-en.webp)
+
+### 3.3 mysql_native_password authentication
+
+The default authentication algorithm in MySQL 5.7 and earlier uses SHA-1 in a classic challenge-response exchange.
+
+The server stores a double SHA-1 hash of the user's password, `stage2_hash = SHA1(SHA1(password))`.
+
+**Client computation**
+
+```text
+stage1_hash = SHA1(plaintext password)
+stage2_hash = SHA1(stage1_hash) (matches the server's stored value)
+hash3 = SHA1(server nonce + stage2_hash)
+auth_response = stage1_hash XOR hash3
+```
+
+**Server verification**
+
+```text
+candidate = SHA1(nonce + stage2_hash)
+client_stage1 = auth_response XOR candidate
+```
+
+Verify that `SHA1(client_stage1)` equals `stage2_hash`.
+
+**Changes needed in the PostgreSQL core**
+
+- Add an identifier for the `mysql_native_password` authentication method to the PostgreSQL system catalog.
+- Store the user's password in `SHA1(SHA1(password))` form.
+- Add custom verification logic to the PostgreSQL authentication hook.
+
+### 3.4 caching_sha2_password authentication
+
+MySQL 8.0 introduced this default authentication algorithm. It replaces SHA-1 with SHA-256 and adds caching.
+
+**Fast authentication path**
+
+- **When it applies.** The client has authenticated successfully before and the server has cached the user's `stage2_hash`.
+- **Computation.** `auth_response = HMAC_SHA256(stage2_hash, scramble) XOR stage2_hash`.
+- **Performance benefit.** With no RSA encryption or decryption, computational overhead remains very low.
+
+**Full authentication path**
+
+This path applies the first time a client connects or when the cache misses.
+
+1. Server → client: send status `0xFE` to request full authentication.
+2. Client → server: request the server's public key.
+3. Server → client: send the RSA public key.
+4. Client → server: encrypt the plaintext password with the public key and return it.
+5. Server → client: decrypt the password with the private key, compute the hash, and return OK if verification succeeds.
+
+## 4. Full binary protocol support
+
+### 4.1 Why the binary protocol is difficult
+
+Proxy solutions face three major limitations.
+
+| Problem | Effect |
+| --- | --- |
+| Complex protocol parsing | Parameter binding and type encoding make accurate forwarding of binary packets difficult. |
+| Fallback to the text protocol | Most proxies convert prepared statements to `COM_QUERY`, losing the performance advantage. |
+| Limited compatibility with Java applications | With `useServerPrepStmts=true`, a backend without support can cause connection failures or sharp performance drops. |
+
+**Benefits of the in-core implementation**
+
+- **Transparent to applications.** Clients require no code changes.
+- **High performance.** The protocol layer parses parameters and passes them directly to the executor, avoiding a second SQL parse.
+- **SQL injection prevention.** Parameters are physically separated from the SQL template, preventing SQL injection at the source.
+
+### 4.2 Six core binary protocol commands
+
+![The six binary protocol commands, their opcodes, and their roles](/images/blog/postgresql-mysql-protocol-compatibility/figure-2-en.webp)
+
+### 4.3 Implementing COM_STMT_PREPARE
+
+**Request format**
+
+- **Command (1 byte).** Always `0x16`.
+- **Query (variable length).** The SQL string to prepare.
+
+**Constructing the response**
+
+- **PREPARE_OK packet.** Contains `stmt_id`, the parameter count (`num_params`), and the number of columns in the result set (`num_columns`).
+- **Metadata.** Append metadata packets according to the number of parameters and columns.
+
+**Execution flow**
+
+1. Recognize MySQL's `?` placeholders and translate them into PostgreSQL's `$N` placeholders.
+2. Use PostgreSQL interfaces such as `pg_parse_query` to parse and rewrite the SQL.
+3. Associate the plan with `stmt_id` and store it in the session context.
+4. Encode the metadata and return the response in MySQL protocol format.
+
+### 4.4 Implementing COM_STMT_EXECUTE
+
+**Challenge 1. Mapping the type systems**
+
+MySQL and PostgreSQL data types do not map one to one.
+
+- MySQL's `DATETIME` includes microseconds, while PostgreSQL's `timestamp` includes nanoseconds.
+- MySQL's `JSON` is essentially a string, while PostgreSQL has a native `jsonb` type.
+
+Create a detailed type mapping. Convert incoming parameters from the MySQL binary format to PostgreSQL's `Datum` format and reverse the conversion for results, paying special attention to precision and time zones.
+
+**Challenge 2. Parsing the NULL bitmap**
+
+The client marks NULL values with one bit per parameter. Incorrect parsing shifts the position of subsequent non-NULL parameters, which can cause incorrect parameter values or even a crash.
+
+Follow the MySQL protocol specification to compute the bitmap size dynamically from the number of parameters. Check each bit with a mask to identify the exact position of each NULL parameter.
+
+**Challenge 3. Handling cursors (setFetchSize)**
+
+When a JDBC application calls `setFetchSize(n)`, the driver sets the `CURSOR_TYPE_READ_ONLY` flag in the protocol. Returning the entire result set at once can exhaust memory.
+
+When the core detects the cursor flag, create a holdable cursor instead of a one-time portal. On subsequent `COM_STMT_FETCH` commands, return the specified number of rows on demand.
+
+**Challenge 4. Handling big-endian and little-endian byte order**
+
+The MySQL protocol requires little-endian byte order. The PostgreSQL core may use a different byte order depending on the platform, such as x86 or ARM.
+
+Use a common utility for explicit byte-order conversion at every protocol read and write, ensuring that data sent to the client conforms to the little-endian format.
+
+### 4.5 Performance comparison
+
+The benchmark uses a JDBC query with multiple parameters.
+
+| Approach | QPS | Latency | Explanation |
+| --- | --- | --- | --- |
+| Native MySQL | Baseline | Baseline | Theoretical upper bound for performance. |
+| PostgreSQL with the compatibility layer | On par with MySQL | Lower | In-core parsing avoids middleware overhead, and complex queries benefit from PostgreSQL executor optimizations. |
+| PostgreSQL with a proxy | Significantly below native MySQL | Higher | Traffic crosses the proxy, adding two network hops and a second protocol conversion. |
+
+The compatibility layer is based on libpq. Packet input and output occur in the same process, avoiding additional overhead at the network layer.
+
+## 5. Summary and outlook
+
+### 5.1 Main results
+
+- Implemented compatibility with the MySQL 5.7 protocol in the PostgreSQL core.
+- Fully supported `mysql_native_password` and `caching_sha2_password` authentication.
+- Addressed the difficult parts of the binary protocol and supported the full prepared-statement lifecycle.
+- Allowed applications to migrate unchanged, without losing performance, while integrating the two ecosystems.
+
+### 5.2 Future work
+
+**Feature coverage**
+
+- **SSL/TLS support.** Provide end-to-end encryption at the protocol level. PostgreSQL already supports SSL natively, and compatibility also needs to be ensured at the protocol layer.
+- **Protocol compression.** Support `CLIENT_COMPRESS` to improve transfer efficiency for large packets.
+- **Additional commands.** Improve support for administrative commands such as `LOAD DATA INFILE`.
+
+**SQL dialect compatibility**
+
+- Build on protocol compatibility to progressively improve recognition and translation of the MySQL SQL dialect.
+- Minimize the changes required to application code.
+
+**Version compatibility**
+
+- Use MySQL 5.7 as a baseline and leverage the reserved fields for capability flags to support and extend compatibility across MySQL 5.7 and 8.0.

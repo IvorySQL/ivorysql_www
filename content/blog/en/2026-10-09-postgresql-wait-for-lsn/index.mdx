@@ -1,0 +1,269 @@
+---
+slug: "postgresql-wait-for-lsn"
+title: "From Polling to Waiting: A Deep Dive into PostgreSQL WAIT FOR LSN"
+date: "2026-10-09"
+author: "周煦能"
+category: "PostgreSQL"
+image: "/images/blog/covers/postgresql-wait-for-lsn.webp"
+tags: ["PostgreSQL 19", "Replication", "WAL", "WAIT FOR LSN"]
+description: "Adapted from Xuneng Zhou’s HOW 2026 talk on how PostgreSQL 19 uses WAIT FOR LSN to improve read-after-write consistency in asynchronous replication."
+---
+
+This article is adapted from a HOW 2026 talk by Xuneng Zhou, a data systems engineer who focuses on PostgreSQL internals, performance optimization, and patch development for core subsystems. He has extensive experience optimizing database internals for production.
+
+## Introduction
+
+Read-after-write consistency has long been a challenge for PostgreSQL clusters using asynchronous replication. When a write succeeds on the primary, the standby may still be replaying WAL, so a query on the standby may miss the data just written. The community's usual approach was polling. The application repeatedly queries `pg_last_wal_replay_lsn()` on the standby until it catches up to the target LSN on the primary.
+
+Repeated queries consume CPU, pollute caches, and cause context switches. PostgreSQL 19 introduces WAIT FOR LSN, which replaces polling with an event-driven wait.
+
+Drawing on a presentation at the HOW 2026 Open Source Ecosystem Conference and PostgreSQL Summit, this article explains the design rationale, implementation, and interface of WAIT FOR LSN.
+
+## 1. Read-after-write consistency with asynchronous replication
+
+### 1.1 Synchronous and asynchronous replication
+
+With synchronous replication, the primary handles the client's write locally and replicates the change to all synchronous standbys. It returns success to the client after both the primary and all synchronous standbys confirm the write. When the client queries a standby, the data has already been synchronized.
+
+![Write sequence in synchronous replication](/images/blog/postgresql-wait-for-lsn/figure-1.webp)
+
+With asynchronous replication, the sequence is different.
+
+- The client sends a write request to the primary.
+- The primary returns success as soon as the local WAL is durable, regardless of whether the standby has received it.
+- The WAL sender sends WAL asynchronously to the standby's WAL receiver.
+- The standby receives and replays WAL. This takes time and creates replication lag.
+- The client immediately queries the standby and may miss the data just written.
+
+The primary's commit and the standby's replay are decoupled. There is no synchronization guarantee between the commit on the primary, the WAL sender sending the WAL, and the standby receiving and replaying it.
+
+![A query reaches an asynchronous replica before the write does](/images/blog/postgresql-wait-for-lsn/figure-2.webp)
+
+### 1.2 A typical consistency problem
+
+In architectures that route reads and writes separately, applications often send read requests to standbys to spread the query load. With asynchronous replication, a query against the standby immediately after a write may return no results because the change has yet to reach the standby.
+
+That behavior is unacceptable in many applications. A typical example is read-after-write. A user submits a form and immediately refreshes the page to see the result. If the query goes to a standby that has yet to catch up, the user sees an inconsistent state.
+
+![How the primary sends WAL and the standby receives and replays it](/images/blog/postgresql-wait-for-lsn/figure-3.webp)
+
+## 2. Polling and its costs
+
+### 2.1 How polling works
+
+The community's earlier polling approach works as follows.
+
+```text
+-- Get the current WAL insert position on the primary
+SELECT pg_current_wal_insert_lsn(); -- For example, 0/306EE20
+
+-- Poll on the standby until the replay position reaches the target LSN
+function wait_for_replay(target_lsn, timeout):
+    deadline = now() + timeout
+    while now() < deadline:
+        replay_lsn = query("SELECT pg_last_wal_replay_lsn()")
+        if replay_lsn is NULL:
+            continue   -- The standby is not ready yet
+        if lsn_cmp(replay_lsn, target_lsn) >= 0:
+            return "success"
+        sleep(200ms)
+    return "timeout"
+```
+
+### 2.2 Drawbacks of polling
+
+| Problem | Explanation |
+| --- | --- |
+| Additional overhead | Repeated queries and LSN comparisons incur SQL execution, connection, and network overhead. |
+| Trade-off between latency and load | A shorter interval improves responsiveness at a higher cost to the system. A longer interval reduces overhead and increases detection latency. |
+| Periodic checks | Once the condition is satisfied, the application has to wait until the next poll to observe the change. |
+| Complex application logic | The application has to handle timeouts, retries, exceptional states, and edge cases. |
+
+### 2.3 Measuring the overhead of polling
+
+A simple experiment shows the cost of polling.
+
+- Create a long-running blocking condition on the primary. Start a background transaction, for example `BEGIN; INSERT; pg_sleep(60); COMMIT;`, that holds resources for an extended period.
+- Run a blocked operation on the standby. Call `pg_create_logical_replication_slot()`, which will wait.
+- Use `perf` to collect hardware metrics for the waiting process.
+
+During the 60-second wait, the experiment produced the following results.
+
+| Metric | Value |
+| --- | --- |
+| CPU cycles | 2,930,606,156 (about 2.9 billion) |
+| Instructions | 1,003,179,713 (about 1 billion) |
+| Cache misses | 144,808,110 (about 145 million) |
+| Context switches | 77,278 (about 77,000) |
+
+A backend that was simply waiting consumed billions of CPU cycles and switched contexts tens of thousands of times.
+
+### 2.4 Why is the cost so high?
+
+Polling incurs overhead in several ways.
+
+#### 1. Context switching
+
+The process repeatedly sleeps and wakes, transitioning between user space and kernel space. Each switch has a significant cost. Entries in the translation lookaside buffer (TLB), which caches page table translations, are invalidated. The CPU pipeline is flushed, preventing parallel execution. The L1, L2, and L3 instruction and data caches are polluted.
+
+#### 2. Scheduler overhead
+
+The Linux scheduler uses a red-black tree, a self-balancing binary search tree, to manage runnable processes. Removing and reinserting a process requires rebalancing the tree.
+
+#### 3. Performance counter overhead
+
+When switching processes, the kernel tracks statistics such as how long a process has run on the CPU. This accounting also consumes CPU time.
+
+Longtime community member Andres Freund has argued on the mailing list that PostgreSQL code should avoid long periods of polling wherever possible because polling can hide bugs, is error-prone, wastes energy, and is inefficient.
+
+## 3. WAIT FOR LSN infrastructure
+
+### 3.1 Design goal
+
+WAIT FOR LSN replaces polling with an event-driven wait. The system wakes the process when the condition is satisfied, so the process no longer has to keep checking for itself.
+
+### 3.2 Interprocess communication primitives
+
+PostgreSQL provides two main interprocess communication (IPC) primitives.
+
+#### 1. Latch
+
+A latch is a wakeup primitive based on a Boolean flag. It is operated through `SetLatch`, `ResetLatch`, and `WaitLatch`. A process can sleep until work arrives, avoiding polling.
+
+#### 2. Condition variable
+
+A spinlock protects a wait queue made up of `PGPROC` entries. `Signal` and `Broadcast` wake waiters by setting the corresponding process latches.
+
+### 3.3 Eliminating spurious wakeups
+
+A simple implementation with condition variables would broadcast to all waiting processes every time WAL advances, waking many of them before their target LSNs are reached.
+
+To wake only processes whose conditions are met, use an LSN-ordered wait queue.
+
+- Give each backend its own latch.
+- Keep a wait queue recording each process's wait type and target LSN.
+- Wake a process only when its target LSN is reached.
+
+The `ProcessInfos` structure stores information about all the waiting processes. A pairing heap orders them by target LSN, so the minimum is quick to retrieve. A lock-free cached marker stores the minimum target LSN across all wait types. On each advance, compare the new LSN with the cached minimum. If the smallest target has yet to be reached, there is no need to traverse the heap.
+
+![Benchmark metrics before and after removing polling](/images/blog/postgresql-wait-for-lsn/figure-4-en.webp)
+
+### 3.4 Core WAIT FOR LSN interfaces
+
+The infrastructure adds two core interfaces.
+
+- `WaitLSNWakeup` wakes processes waiting for an LSN.
+- `WaitForLSN` puts a process into the wait state.
+
+The supported wait types are as follows.
+
+- `standby_replay` waits for replay on the standby and is the default.
+- `standby_write` waits for the standby to write WAL.
+- `standby_flush` waits for the standby to flush WAL to durable storage.
+- `primary_flush` waits for the primary to flush WAL to durable storage.
+
+### 3.5 Measuring the improvement
+
+The original polling logic:
+
+```c
+pg_usleep(1000L);  // Wait by polling
+```
+
+The event-driven replacement:
+
+```c
+WaitForLSN(WAIT_LSN_TYPE_PRIMARY_FLUSH, loc, -1);
+WaitForLSN(WAIT_LSN_TYPE_STANDBY_REPLAY, loc, -1);
+```
+
+Hardware metrics improved in the same 60-second wait test.
+
+| Metric | Polling | WAIT FOR LSN | Improvement |
+| --- | --- | --- | --- |
+| CPU cycles | ~2.9 billion | ~1.78 billion | About 39% |
+| Instructions | ~1 billion | ~870 million | About 14% |
+| Cache misses | ~145 million | ~106 million | About 27% |
+| Context switches | ~77,278 | ~60,000 | About 22% |
+
+Instructions per cycle (IPC) also increased, indicating that the CPU was used more efficiently. Cache misses and pipeline flushes stalled the pipeline less frequently.
+
+## 4. The WAIT FOR LSN command
+
+### 4.1 Why a function or procedure cannot do this
+
+The user interface could have been a function, a procedure, or a command. There were technical reasons for choosing a command over the more common options.
+
+**Every snapshot must be released before waiting**
+
+A backend that holds a snapshot retains `MyProc->xmin`, which can block WAL replay on the standby.
+
+- During replay, the startup process has to determine which processes can see certain tuples or index entries.
+- If a backend holds a snapshot, the startup process may have to wait for that backend to finish before it can advance replay.
+- The backend may itself be waiting for WAL replay, creating a self-deadlock.
+
+| Interface | Issue | Conclusion |
+| --- | --- | --- |
+| Function | `ExecutorRun` must hold a query snapshot. A function is evaluated as part of an expression and cannot safely release the surrounding `ActiveSnapshot`. It retains xmin, which may block replay on the standby. | ❌ |
+| Procedure | `CALL` runs within portal and result processing. The surrounding framework may have created the snapshot. The procedure does not own it and cannot safely release it. | ❌ |
+| Command | A top-level utility command needs no snapshot. It can clear active and catalog snapshots, verify there are no registered snapshots, and safely wait for replay with `MyProc->xmin` set to `Invalid`. | ✅ |
+
+Only a command meets the requirement for waiting safely.
+
+### 4.2 Syntax and examples
+
+Basic usage:
+
+```sql
+-- Perform the write on the primary
+UPDATE movie SET genre = 'Dramatic'WHERE genre = 'Drama';
+-- UPDATE 100
+
+-- Get the current WAL insert position
+SELECT pg_current_wal_insert_
+();
+-- pg_current_wal_insert_lsn
+-- ---------------------------
+-- 0/306EE20
+-- (1 row)
+
+-- Wait on the standby
+WAIT FOR LSN '0/306EE20';
+-- status
+-- ---------
+-- success
+-- (1 row)
+
+-- The standby has caught up, so the written data is now visible
+SELECT * FROM movie WHERE genre = 'Drama';
+-- genre
+-- -------
+-- (0 rows)
+```
+
+Syntax with options:
+
+```sql
+WAIT FOR LSN '<lsn>' [WITH (MODE '<mode>')]
+```
+
+Supported `MODE` options:
+
+- `standby_replay` (default) waits for replay on the standby to finish.
+- `standby_write` waits for the standby to finish writing WAL.
+- `standby_flush` waits for the standby to finish flushing WAL to durable storage.
+- `primary_flush` waits for the primary to finish flushing WAL to durable storage.
+
+![Durability and standby query consistency for synchronous_commit modes](/images/blog/postgresql-wait-for-lsn/figure-5.webp)
+
+Each mode defines a different level to wait for. Users can choose the one that matches their application's consistency requirements.
+
+## Conclusion
+
+WAIT FOR LSN is a significant addition in PostgreSQL 19. It addresses read-after-write consistency in asynchronous replication in three ways.
+
+- **Event-driven waiting in place of polling.** It removes the CPU cycles, cache pollution, and context switching caused by polling.
+- **Targeted wakeups.** An LSN-ordered queue wakes only the processes whose conditions are met, avoiding spurious wakeups.
+- **A safe command interface.** Using a command in place of a function or procedure allows all snapshots to be released while waiting and prevents deadlocks.
+
+WAIT FOR LSN improves efficiency under asynchronous replication and gives users a straightforward, controllable way to ensure read-after-write consistency.

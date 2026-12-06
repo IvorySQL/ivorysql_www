@@ -1,0 +1,134 @@
+---
+slug: "synchdb-heterogeneous-logical-replication"
+title: "Logical Replication from Heterogeneous Databases into PostgreSQL: SynchDB Design and Practice"
+date: "2026-11-10"
+author: "Cary Huang"
+category: "PostgreSQL"
+image: "/images/blog/covers/synchdb-heterogeneous-logical-replication.webp"
+tags: ["PostgreSQL", "SynchDB", "Logical Replication", "CDC"]
+description: "Based on Cary Huang’s HOW 2026 talk, this article covers how SynchDB handles logical replication from heterogeneous databases, including snapshots, transformations, and concurrency."
+---
+
+**Introduction:** Synchronizing data in real time from heterogeneous databases such as MySQL, SQL Server, and Oracle into PostgreSQL typically relies on a complex middleware architecture involving tools such as Kafka. At HOW 2026, Cary Huang, a PostgreSQL community Significant Contributor and technical expert from Hornetlabs, explained SynchDB, an open-source extension built for PostgreSQL. Its embedded engine and architecture make real-time logical replication from different database systems simpler than ever.
+
+## 1. Why replicate data across different database systems?
+
+In today's IT architectures, data is often scattered across database systems. Teams frequently extract data from MySQL, SQL Server, or Oracle and synchronize it to PostgreSQL for analytics, reporting, or data warehousing.
+
+Why choose PostgreSQL as the destination?
+
+- **Low cost.** PostgreSQL is powerful and open source, making it an attractive alternative to traditional commercial databases.
+- **A rich ecosystem.** It offers native support for capabilities including JSONB, geospatial data, vectors, and full-text search, and has an extensive extension ecosystem.
+- **Cloud-native portability.** It can run seamlessly on AWS, Azure, GCP, or on premises, helping avoid locking data into one vendor.
+
+Why is heterogeneous replication difficult? The biggest challenge is that systems differ in data formats, semantics, tools, and protocols. Real-time change data capture (CDC) also involves substantial complexity, including data drift, error handling, schema changes such as adding columns and changing primary keys, transaction boundaries, and consistency. Even a small mistake can leave the data inconsistent.
+
+## 2. Limitations of existing approaches
+
+Two approaches are widely used for synchronizing data between different database systems.
+
+### 1. Debezium and Kafka
+
+This architecture supports a wide range of databases, offers real-time CDC, and uses Kafka for fault tolerance. It also requires a complex deployment with components such as Kafka, Kafka Connect, and ZooKeeper, and consumes substantial resources. Data passes from the source through a Kafka topic and a Kafka sink before reaching PostgreSQL. Those stages add latency, and schema management and transformation capabilities are limited.
+
+### 2. Oracle GoldenGate
+
+GoldenGate is a powerful commercial product. High licensing costs, a steep learning curve, and limits on compatibility with non-Oracle databases deter many organizations.
+
+Is there a lightweight, flexible option built specifically for PostgreSQL?
+
+## 3. Introducing SynchDB
+
+SynchDB is an open-source PostgreSQL extension that lets PostgreSQL perform logical replication directly from heterogeneous sources such as MySQL, SQL Server, Oracle, and OpenLog Replicator. PostgreSQL controls and manages all operations internally.
+
+Its main advantages are:
+
+- **Simple installation.** It requires PostgreSQL and a Java Runtime Environment (JRE 17+). Run `CREATE EXTENSION synchdb CASCADE;` to install the extension.
+- **Ease of use.** SQL functions can create and start connectors and monitor their status.
+- **Flexible transformation.** It supports mapping table names, column names, and data types. It can also use PostgreSQL SQL functions directly for expression-level data cleaning.
+- **Multiple connectors.** It can connect to several heterogeneous data sources at once.
+
+### 1. Core architecture: integrating C and Java
+
+SynchDB reuses Debezium's CDC capabilities. Because Debezium is written in Java, the architecture combines C and Java:
+
+- **PostgreSQL background worker, written in C.** It interacts with the PostgreSQL core, handles DDL and DML, and runs data transformation rules.
+- **Java virtual machine (JVM).** SynchDB uses JNI (Java Native Interface) to embed the JVM in the PostgreSQL background worker process instead of running the JVM as a separate process.
+
+The Debezium connector captures change events from external sources and passes them to SynchDB through JNI as JSON. SynchDB parses, formats, and transforms the events, then writes them to PostgreSQL through the Executor API or SPI.
+
+### 2. JNI overhead and performance optimization
+
+Calling Java through JNI has a performance cost. In the test data shown in the talk, making one billion JNI calls to a simple arithmetic method could take 15,000 to 20,000 times as long as calling it directly in Java.
+
+How does SynchDB address this? It uses **batching**. Moving heavy work into native C code reduces how often it needs to cross JNI. A batch queue in the Debezium engine accumulates change events and sends each batch to the SynchDB extension together. Larger batches reduce the number of JNI calls and improve performance.
+
+## 4. Key technical details
+
+### 1. Initial snapshot or table sync
+
+Existing data must be copied in full before real-time CDC begins. SynchDB supports two modes:
+
+- **Debezium-based snapshot.** Establish a connection, identify the tables to capture, and acquire a global read lock to prevent writes. Start a Repeatable Read transaction, read the current binlog, SCN, or LSN position, and record the schema. Release the lock, migrate the data, then commit the transaction and record the offset.
+- **FDW-based snapshot (recommended).** A Debezium snapshot can be very slow with a large number of tables, such as several thousand. SynchDB uses foreign data wrappers (FDWs), including `mysql_fdw` and `oracle_fdw`, as fast native interfaces for the initial full sync. Techniques such as `AS OF SCN` ensure that it reads the intended range of data, greatly speeding up migrations involving many tables.
+
+### 2. Flexible data transformation rules
+
+SynchDB supports data type mappings such as MySQL `Varchar` to PostgreSQL `character varying`, or `Enum` to `text`. Its standout capability is transformation through expressions.
+
+Because SynchDB runs inside PostgreSQL, users can call PostgreSQL SQL functions directly on incoming data. For example:
+
+- The rule `%d + 1000` adds 1,000 to a numeric value as it is written.
+- The rule `SELECT pg_compress(%d)` compresses the data before it is stored.
+- `ST_GeomFromWKB` handles geospatial data.
+
+A synchronization tool running as external middleware would have difficulty offering this capability.
+
+### 3. Handling large transactions with Infinispan
+
+If a source generates a very large transaction that updates hundreds of thousands or even more than a million rows, the change data must be held in memory until `COMMIT`. This can easily exhaust the JVM heap and cause an out-of-memory error.
+
+SynchDB integrates Infinispan so that data from large transactions can spill to off-heap memory and, if necessary, to disk. When `COMMIT` arrives, the data can be safely applied to PostgreSQL.
+
+### 4. Concurrency control with multiple processes and JVMs
+
+PostgreSQL uses multiple processes, while Java uses multiple threads within a single process. Attempting to write to PostgreSQL directly and concurrently from multiple threads would lead to transaction conflicts and lock contention.
+
+SynchDB uses multiple processes for safe concurrency. The system can start several SynchDB worker processes, each with its own JVM. For example:
+
+- Worker 1 synchronizes tables 1, 2, and 3.
+- Worker 2 synchronizes tables 4, 5, and 6.
+
+The workers are independent and initiate their own transactions in PostgreSQL. PostgreSQL's MVCC handles isolation and lock protection. This allows performance to scale linearly at the cost of more JVM memory.
+
+## 5. Getting started and monitoring
+
+SynchDB is straightforward to use. The entire workflow runs through SQL:
+
+```sql
+-- 1. 创建连接信息（填写远端数据库信息、要同步的表等）
+SELECT synchdb_add_conninfo(
+    'mysqlconn', '127.0.0.1', 3306, 'mysqluser', 'mysqlpwd', 'inventory', 'postgres', 'inventory.orders', 'mysql'
+);
+
+-- 2. 启动引擎
+SELECT synchdb_start_engine_bgw('mysqlconn');
+
+-- 3. 查看状态和统计信息
+SELECT * FROM synchdb_state_view;
+SELECT * FROM synchdb_stats_view;
+```
+
+Heterogeneous replication can encounter errors on the Java side, such as lost network connections or schema mismatches, and on the C side, such as primary-key conflicts, missing tables, or insufficient permissions. SynchDB collects errors from both sides in `synchdb_state_view` so DBAs can locate and resolve issues quickly.
+
+## 6. Conclusion and outlook
+
+SynchDB v1.3 was officially released on November 25, 2025. As described in the article, it supports MySQL, SQL Server, Oracle, and OpenLog Replicator. It supports full snapshots, real-time CDC, and synchronization of DML and DDL, and offers monitoring integrations with Prometheus and Grafana.
+
+With the rapid growth of AI, many teams want to use PostgreSQL's ecosystem. Much of their data remains in MySQL or Oracle. The SynchDB team wants to make the flow of data into PostgreSQL efficient, smooth, and inexpensive.
+
+SynchDB is fully open source. Its code is available in the [SynchDB project repository](https://github.com/Hornetlabs/synchdb). Developers and DBAs are welcome to submit issues or pull requests and help make this community tool more complete and capable.
+
+### References
+
+1. [Hornetlabs/synchdb](https://github.com/Hornetlabs/synchdb)
