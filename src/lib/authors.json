@@ -394,5 +394,95 @@
     "position": "",
     "author_zh": "吴亮",
     "author_en": "Wu Liang"
+  },
+  {
+    "author_id": "白发川",
+    "author": "白发川",
+    "author_url": "",
+    "author_image_url": "",
+    "position": "",
+    "author_zh": "白发川",
+    "author_en": "Bai Fachuan"
+  },
+  {
+    "author_id": "Mark Wong",
+    "author": "Mark Wong",
+    "author_url": "",
+    "author_image_url": "",
+    "position": "PostgreSQL Major Contributor",
+    "author_zh": "Mark Wong",
+    "author_en": "Mark Wong"
+  },
+  {
+    "author_id": "Charly Batista",
+    "author": "Charly Batista",
+    "author_url": "",
+    "author_image_url": "",
+    "position": "",
+    "author_zh": "Charly Batista",
+    "author_en": "Charly Batista"
+  },
+  {
+    "author_id": "Cary Huang",
+    "author": "Cary Huang",
+    "author_url": "",
+    "author_image_url": "",
+    "position": "PostgreSQL Significant Contributor",
+    "author_zh": "Cary Huang",
+    "author_en": "Cary Huang"
+  },
+  {
+    "author_id": "Bruce Momjian",
+    "author": "Bruce Momjian",
+    "author_url": "",
+    "author_image_url": "",
+    "position": "PostgreSQL Core Developer",
+    "author_zh": "Bruce Momjian",
+    "author_en": "Bruce Momjian"
+  },
+  {
+    "author_id": "Álvaro Hernández",
+    "author": "Álvaro Hernández",
+    "author_url": "",
+    "author_image_url": "",
+    "position": "OnGres Founder · StackGres Creator",
+    "author_zh": "Álvaro Hernández",
+    "author_en": "Álvaro Hernández"
+  },
+  {
+    "author_id": "厉超",
+    "author": "厉超",
+    "author_url": "",
+    "author_image_url": "",
+    "position": "Chief Architect, Highgo Database",
+    "author_zh": "厉超",
+    "author_en": "Chao Li"
+  },
+  {
+    "author_id": "周煦能",
+    "author": "周煦能",
+    "author_url": "",
+    "author_image_url": "",
+    "position": "Data Systems Engineer",
+    "author_zh": "周煦能",
+    "author_en": "Xuneng Zhou"
+  },
+  {
+    "author_id": "韩伟博",
+    "author": "韩伟博",
+    "author_url": "",
+    "author_image_url": "",
+    "position": "Database R&D Engineer, Highgo Software",
+    "author_zh": "韩伟博",
+    "author_en": "Weibo Han"
+  },
+  {
+    "author_id": "类延良",
+    "author": "类延良",
+    "author_url": "",
+    "author_image_url": "",
+    "position": "PostgreSQL Contributor",
+    "author_zh": "类延良",
+    "author_en": "Yanliang Lei"
   }
 ]

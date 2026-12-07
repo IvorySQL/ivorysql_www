@@ -1,0 +1,102 @@
+---
+slug: "postgresql-healthcare-ai-agents"
+title: "From Data to Intelligence: PostgreSQL for Healthcare AI Agents and Platforms"
+date: "2026-12-03"
+author: "白发川"
+category: "PostgreSQL"
+image: "/images/blog/covers/postgresql-healthcare-ai-agents.webp"
+tags: ["PostgreSQL", "AI Agents", "pgvector", "JSONB", "RAG"]
+description: "Adapted from Bai Fachuan’s HOW 2026 talk on building healthcare agents with PostgreSQL, pgvector, and JSONB under strict workflow and compliance requirements."
+---
+
+*This article is adapted from Bai Fachuan's talk at HOW 2026.*
+
+**Introduction:** In the AI era, data has become a central object of frequent operations, computation, and reasoning. In an earlier technical talk, senior architect and healthcare AI specialist Bai Fachuan examined the practical difficulties of building domain-specific agents in healthcare. He showed how PostgreSQL can evolve from a storage layer into a unified data foundation for AI through capabilities such as multiple data models, pgvector, and JSONB.
+
+As AI spreads across industries, the choice of data foundation directly affects what an agent application can achieve. This article draws on more than a decade of enterprise architecture experience, including work on data platforms, AI platforms, and healthcare agents, to discuss how data, AI, and PostgreSQL can work together.
+
+## 1. The real challenges of healthcare AI include compliance and operations
+
+Data is commonly classified as structured, semi-structured, or unstructured. In the past, technology teams could pick a stack for each kind of data, using Elasticsearch for search, a relational database for business operations, and Hive or Doris for analytics. In the AI era, those boundaries are blurring.
+
+According to the Anthropic research cited in the talk, software engineering was the most prevalent field for AI, accounting for 49.7% of agent tool calls. Verticals such as healthcare and law accounted for shares in the single digits or below. The speaker attributed that difference to the high barriers in these fields rather than to a lack of model capability.
+
+- **Established workflows and policy requirements.** Healthcare systems follow defined workflows. A model improving from 100 to 120 points does not make an organization redesign those workflows. National and local policies, such as DRG and DIP payment reforms and performance assessments for public hospitals, also influence healthcare data. The metrics change frequently.
+- **Stringent compliance and domestic technology requirements.** Hospital data, such as HIS and ERP data, must stay inside its authorized environment. Hardware and software choices must also pass several rounds of review against domestic technology requirements.
+- **The difficulty of moving from reports to agents.** Traditional BI reporting systems respond slowly, and the development cost is high. A single metric can be quoted at RMB 200,000 and take two weeks to deliver. This falls short when clinicians and managers need thousands of metrics in real time.
+
+The central challenge in healthcare AI is connecting AI to actual business data, interpreting complex healthcare terminology, and supporting decisions within the constraints of a regulated environment.
+
+![Rules use knowledge and configuration files. The AI component uses a small model on domestic hardware.](/images/blog/postgresql-healthcare-ai-agents/figure-1-en.webp)
+
+## 2. Enterprise agents need clear rules and precise execution
+
+Building agents starts with understanding where consumer and enterprise agents have different requirements.
+
+- **Consumer agents.** The same person produces and consumes the data. Flexibility, creativity, and dynamic planning are important.
+- **Enterprise agents.** Different people produce and consume the data. Staff must use it within a defined process, with strict requirements for the output, down to a prescribed font size such as the Chinese No. 1 size. General-purpose agents often struggle to meet that need for precision.
+
+Enterprise agents therefore work within defined workflows and rely primarily on rules, with AI assisting. In healthcare deployments subject to domestic technology requirements, the team may have to use a smaller locally deployed model in place of a full-capability cloud model. The value of AI in this setting is its ability to understand the business context, identify intent, and break a request into tasks. A rules engine executes the final business logic and formats the result.
+
+### How RAG and fine-tuning work together
+
+Fine-tuning and retrieval-augmented generation (RAG) address different gaps in what language models know and how they communicate.
+
+- **Fine-tuning** helps the model communicate professionally. When the model outputs a medical conclusion, retrieval can supply the reasoning and content. Fine-tuning is used to establish the tone, conventions, and output format so that the model communicates in the manner of a medical professional.
+- **RAG** supplies specific knowledge that changes, such as the latest policy documents.
+
+## 3. Why build a domain-specific AI development platform?
+
+Developers can build a ReAct agent in a few lines of code using open-source tools such as LangChain. Does that remove the need for an AI platform?
+
+A platform lets developers separate capabilities from individual agents and reuse them. A general-purpose AI development platform offers development tools. A domain-specific platform also needs business rules and data capabilities. Moving intent recognition, permission management, data dictionaries, and SQL templates to the platform makes it possible to build many agents quickly and govern them consistently.
+
+![Supplier-to-hospital workflow covering credential checks, purchasing and inventory management, and traceability of clinical supplies.](/images/blog/postgresql-healthcare-ai-agents/figure-2-en.webp)
+
+## 4. PostgreSQL as a unified data foundation for AI
+
+Architects have often deployed business data, vector stores such as Milvus, and search engines such as Elasticsearch separately, following patterns from large technology companies. In healthcare agent deployments, this separation made maintenance expensive and approvals difficult.
+
+An emerging approach is to bring these capabilities together again by using PostgreSQL as a unified data foundation.
+
+### 1. The engineering benefits of choosing one component
+
+- **Simpler compliance review.** PostgreSQL has a mature ecosystem and established domestic alternatives. Proposing just one component can substantially reduce friction in technical approval.
+- **Lower maintenance costs.** A team does not need to recruit people with expertise in PostgreSQL, Elasticsearch, and Milvus at the same time. Focusing on PostgreSQL can also avoid many integration problems in complex customer environments.
+- **Extensibility.** PostgreSQL supports extensions that let it handle different types of data.
+
+### 2. pgvector and semantic retrieval
+
+The value of pgvector extends beyond vector search to retrieving information by meaning. A healthcare application can use PostgreSQL's relational model to store metadata such as document versions, access permissions, and validity periods, and use pgvector to store embeddings for document chunks. A query first uses relational conditions to filter out unauthorized or expired data and then ranks the remaining material by vector similarity. In this design, validity, access control, and version separation are handled in the database query itself.
+
+### 3. Combining documents and relations with JSONB
+
+In healthcare, medical records are a typical example of unstructured data, while examination reports are often semi-structured. JSONB is a core way to represent semi-structured data in AI applications. It gives PostgreSQL document-database flexibility, allowing it to store and index complex data directly alongside relational data.
+
+### 4. Using an LLM cache to reduce token usage
+
+PostgreSQL can serve as a cache for calls to language models. Store responses in PostgreSQL, then compare new requests with identical or semantically similar requests. A match can return the cached response immediately, reducing token consumption and improving response times.
+
+![A query embedding is checked against the vector store. A cache hit returns the stored response, while a miss calls the language model.](/images/blog/postgresql-healthcare-ai-agents/figure-3-en.webp)
+
+### 5. Using a metrics platform for natural-language analytics
+
+Some natural-language analytics systems ask a model to generate SQL directly. The speaker argued that this approach is unsuitable for enterprise use for two reasons.
+
+- Model-generated SQL can introduce significant security risks.
+- RAG typically returns only the top N matches. That can work for summarizing knowledge. For precise statistical results, such as a monetary total rounded to one decimal place, dropping any source record can make the result incorrect.
+
+The proposed approach combines a metrics platform, a dimension platform, and SQL templates. After a user enters a request in natural language, the model recognizes intent and extracts parameters. It selects a predefined metric such as the number of cases eligible for escalation and a dimension such as the high-risk flag. A template then assembles the SQL using those controlled inputs.
+
+## 5. Preparing data and classifying knowledge for RAG
+
+Two boundaries are easy to overlook in a RAG implementation.
+
+- **Govern data before chunking.** The RAG pipeline handles chunking and embedding. The data management platform must manage file-level permissions, metadata, and the validity of the source data before it enters the RAG pipeline.
+- **Require data layering and knowledge classification.**
+  - Data has a period of validity. Policy documents for the same metric may change monthly. A metadata management system needs to organize that data and track versions. Without it, RAG may answer a new question using an obsolete document, mixing information from different periods.
+  - The knowledge base must distinguish domain knowledge from question-specific knowledge. General background for the domain should be added to the context regardless of the question. Specialized material should be retrieved only when it is relevant to that question. Mixing the two can rapidly expand the context, consume many tokens, and lower answer quality.
+
+## Conclusion
+
+As data is organized into knowledge and AI begins to support decisions, agents are becoming central to applications. PostgreSQL's extensibility, fit with domestic technology requirements, support for multiple data models through JSONB and pgvector, and broad ecosystem are helping it evolve into a unified data foundation for AI. It stores data and connects business logic with language models.

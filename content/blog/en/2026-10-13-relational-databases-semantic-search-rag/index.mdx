@@ -1,0 +1,145 @@
+---
+slug: "relational-databases-semantic-search-rag"
+title: "Relational Databases in the AI Era: A Practical Guide from Semantic Search to RAG"
+date: "2026-10-13"
+author: "Bruce Momjian"
+category: "PostgreSQL"
+image: "/images/blog/covers/relational-databases-semantic-search-rag.webp"
+tags: ["PostgreSQL", "Semantic Search", "pgvector", "RAG", "MCP"]
+description: "Adapted from Bruce Momjian’s HOW 2026 talk on vectors, Transformers, and where relational databases fit in semantic search, RAG, and MCP."
+---
+
+This article is adapted from a HOW 2026 talk by Bruce Momjian, a member of the PostgreSQL Global Development Group's Core Team, a vice president at EDB, and a member of the International Advisory Board of the China PostgreSQL Branch.
+
+Generative AI has revived an old question. Are emerging AI technologies pushing relational databases, which have been around for more than 50 years, to the sidelines?
+
+In his talk in Jinan, Bruce Momjian of EnterpriseDB (EDB) offered his assessment. Relational databases remain relevant and play an important role in several stages of an AI application.
+
+The talk demystified high-dimensional vectors and Transformers by explaining how they work. It also offered architectural guidance on the role of relational databases in semantic search, retrieval-augmented generation (RAG), and the Model Context Protocol (MCP).
+
+This article brings together the main points of the talk to clarify where databases fit and help readers avoid trying to train large models inside a database.
+
+## 1. The shift from discriminative to generative AI
+
+The release of ChatGPT on November 30, 2022 marked a turning point in public understanding of AI. Before then, most people encountered discriminative AI, which excels at classification, recommendation, and prediction, including fraud detection and video recommendations. ChatGPT brought generative AI to a broad audience. It could analyze information and create new content, including text, images, and even software code.
+
+The distinction is:
+
+**Discriminative models** use training data to establish a decision boundary and determine which side of that boundary an instance falls on.
+
+![A decision boundary separates the cat and dog groups](/images/blog/relational-databases-semantic-search-rag/figure-1.webp)
+
+**Generative models** learn the distribution of the data and how it is produced, then use what they learned to generate new content. In traditional machine learning, a generative model can also estimate the probability that a given class would generate a particular instance.
+
+![Arrows representing word vectors](/images/blog/relational-databases-semantic-search-rag/figure-2.webp)
+
+## 2. Foundations: high-dimensional vectors and text embeddings
+
+High-dimensional vectors are a starting point for understanding generative AI. Mathematics lets us represent concepts that are hard to depict directly, such as infinity or very high dimensionality. In AI, text can be converted into high-dimensional vectors representing semantic characteristics of words, sentences, or documents.
+
+Vector dimensions vary by model, from hundreds to tens of thousands. The internal vector representations used by large language models differ from the text embeddings specifically produced for semantic search. Their dimensionality depends on the model and task.
+
+A simplified view of text embedding training:
+
+- **Initialization.** Assign an initial vector to each word or subword token in the vocabulary.
+- **Adjustment.** Train on large amounts of text and adjust the vector representations during training. Word2Vec, for example, uses contextual relationships between words. Words with related meanings or similar usage contexts can end up related in vector space. For example, training can associate “king” with “man” and “queen” with “woman.”
+- **Result.** After training, the vectors can exhibit regular semantic relationships. One well-known example is `King - Man + Woman ≈ Queen`.
+
+![Vector relationships between king, man, woman, and queen](/images/blog/relational-databases-semantic-search-rag/figure-3.webp)
+
+## 3. In practice: semantic and vector search
+
+Semantic search is among the most direct ways to use a relational database in AI. It can address limitations of conventional full-text search when identifying relationships in meaning.
+
+### How it works
+
+1. Split a document into chunks, such as sentences or paragraphs.
+2. Use a pretrained embedding model to turn each chunk into a vector. Store the text and its vector in the database with an extension such as `pgvector`.
+3. Use the same embedding model to convert the user's query into a query vector.
+4. Calculate distances between the query vector and the chunk vectors in the database and retrieve the closest content. The PostgreSQL example in the talk uses Euclidean (L2) distance and the `pgvector` operator `<->` to calculate distances and sort results. Other metrics, such as cosine distance, can be used as needed.
+
+To make it easier to follow, Bruce explained how a chunk vector could be formed by averaging word vectors. In practice, a pretrained text embedding model is usually applied directly to the whole passage instead of simply averaging its word vectors.
+
+### What semantic search can find
+
+Searching for “Who is pretty?” can match “The queen is a beautiful woman.” because “pretty” and “beautiful” are semantically related.
+
+A search for “Where is the chair?” may also find “They sit together in the throne room of the castle.” The association between “chair” and “sit” means vector retrieval may find relevant content even if the word “chair” does not appear in the source text.
+
+Semantic relevance does not guarantee a match on the facts. Full-text search remains useful for exact keywords, names, and identifiers. The two approaches can be combined.
+
+## 4. In practice: generative AI and the Transformer
+
+The Transformer architecture is central to how models such as ChatGPT generate text.
+
+In simplified form:
+
+1. Convert the query into tokens and map them to the model's internal vector representations. Pass those representations to the Transformer's attention module.
+2. Attention calculates relationships between different tokens and updates the vector representation at each position using context.
+3. Repeat this across multiple Transformer layers. GPT-3, for example, uses 96 Transformer layers.
+4. Use the representation at the final position to predict the next token, add that token to the context, and repeat to generate the response one token at a time.
+
+A token does not have to correspond to a complete word or one Chinese character. It can also be part of a word.
+
+These calculations rely heavily on matrix multiplication, which GPUs can parallelize efficiently. That is one reason GPUs play a major role in modern AI computing.
+
+![A diagram of Transformer processing and successive token prediction](/images/blog/relational-databases-semantic-search-rag/figure-4.webp)
+
+## 5. Retrieval-augmented generation (RAG)
+
+Retrieval-augmented generation (RAG) is an important way to combine databases and AI. At query time, external data is passed to the model as context so it can base the answer on specific information alongside what it learned during training.
+
+### Example
+
+Supply order data as JSON context: `[{"order_id": 735, "product": "gears", ...}, ...]`.
+
+- **Question:** “What is the total of all invoices?” **Answer:** In the demonstration, the model calculated a total of “39” from the supplied order data, showing how external data could help answer a question.
+- **Question:** “Which invoices are overdue?” **Answer:** The model can use the supplied information, including order dates, and the current date to identify overdue orders.
+
+These results are specific to the demonstrations. They do not establish that the model will always calculate or judge correctly. For tasks requiring strict accuracy, such as totaling monetary amounts, it is more reliable to compute the result in the database and pass it to the model.
+
+RAG data can also be fetched dynamically. Semantic search can find relevant documents, and a database can turn query results into JSON to supply as context.
+
+A database can therefore take part in retrieving data, organizing context, and producing results for an AI application as well as storing the application's business data.
+
+## 6. An emerging integration: MCP
+
+The Model Context Protocol (MCP) standardizes how AI applications connect to external tools and data sources. It provides a common way for an application to interact with external systems. The model can use external tools to retrieve real-time data or execute actions, addressing the limits of relying on its internal knowledge for information that changes.
+
+Examples include:
+
+- **Retrieving live data**, such as local weather or product prices.
+- **Performing business operations**, such as sending email or booking flights with the proper authorization.
+
+For relational databases, MCP provides another way to integrate. An AI application can use MCP-compliant tools to access business data in a database or carry out authorized database operations without putting all the data into the model context first.
+
+## 7. Where do relational databases fit?
+
+Bruce summarized how well relational databases suit different AI tasks:
+
+| Task | What the AI workload does | Database suitability |
+| --- | --- | --- |
+| Text embedding training | Makes bulk changes over large volumes of data | Unsuitable due to performance and computation overhead |
+| Semantic or vector search | Retrieves existing content | Good |
+| Transformer inference | Performs large-scale vector computation | Unsuitable |
+| RAG | Adds context to a query | Good |
+| MCP | Retrieves external data and executes actions | Good |
+| Natural language to SQL | Converts natural language into a database query | Unknown |
+
+“Unknown” for natural language to SQL does not mean the technique is infeasible. Its suitability for database applications still needs to be evaluated for the use case, with particular attention to the accuracy, security, and controllability of the generated SQL.
+
+Overall, relational databases are poorly suited to compute-intensive tasks such as training large models and running Transformer inference. They still have clear value for storage, retrieval, supplying context, and integrating external tools.
+
+## Conclusion
+
+At the end of his talk, Bruce referred to two perspectives on the progress of AI.
+
+First, AI has advanced much faster than expected. Jon Krohn said that if someone had described what ChatGPT can do today a few years earlier, he might have doubted that those capabilities would appear in his lifetime.
+
+Second, Yann LeCun cautioned that the ability to use language does not necessarily amount to intelligence. A model that can generate and process language fluently does not thereby have the same understanding as a human.
+
+These perspectives are a reminder to consider accuracy, reliability, and technical boundaries in deployment, even as generative AI advances. The model itself cannot be the only safeguard against errors or hallucinations.
+
+**Main conclusion:** Relational databases remain relevant. They play an important role in semantic search, RAG, and MCP. Compute-heavy tasks such as large-scale training and Transformer inference are better served by specialized computing frameworks.
+
+Understanding where each technology fits and using the strengths of both databases and AI can help build more reliable, sustainable applications.

@@ -1,0 +1,365 @@
+---
+slug: "postgresql-high-availability"
+title: "A Complete Guide to PostgreSQL High Availability: Building a Reliable Data Foundation"
+date: "2026-09-22"
+author: "杨宇"
+category: "PostgreSQL"
+image: "/images/blog/covers/postgresql-high-availability.webp"
+tags: ["PostgreSQL", "High Availability", "Replication", "Patroni"]
+description: "Yang Yu’s HOW 2026 talk covers PostgreSQL replication, choosing a high availability architecture, performance tuning, and incident response."
+---
+
+This article is adapted from a HOW 2026 talk by Yang Yu, a PG ACE, a 2025 Gold Speaker at the 8th PostgreSQL Database Ecosystem Conference, and a core member of the Harbin User Group of the China PostgreSQL Branch.
+
+## Introduction
+
+Two outcomes are unacceptable in database operations: data loss and prolonged service disruption. Backup and recovery address the first by protecting against data corruption caused by human error. High availability (HA) addresses the second by restoring service as quickly as possible after a hardware failure.
+
+This article introduces the core concepts of high availability, explains PostgreSQL replication, compares widely used HA solutions, and shares practical experience with tuning, monitoring, and incident response.
+
+## 1. High availability and its main challenges
+
+### 1.1 What is high availability?
+
+High availability is an engineering goal that encompasses reducing downtime, keeping services running, and protecting data. It addresses three areas.
+
+- **Business continuity.** Keep services available around the clock and restore them quickly after a hardware or network failure.
+- **Data safety.** Prevent data loss and corruption, and recover to a correct state after a failure.
+- **User experience.** Minimize the impact of interruptions and keep applications running smoothly.
+
+The goal is to raise system availability to 99.9%–99.99% or higher, bringing annual downtime down to hours or even minutes.
+
+### 1.2 Key metrics: RTO and RPO
+
+Two metrics are central to evaluating an HA solution.
+
+**RTO (Recovery Time Objective)**
+
+- **Definition.** The time from a failure until the system is fully operational again.
+- **Components.** Detection time, failover time, and application recovery time.
+- **Target.** Lower is better. Financial trading systems typically require a target of less than 30 seconds.
+
+**RPO (Recovery Point Objective)**
+
+- **Definition.** The amount of data loss that the system can tolerate after a failure, expressed in units of time.
+- **Calculation.** The time between the last backup and the failure.
+- **Target.** Critical workloads require an RPO of zero, or no data loss.
+
+RTO measures how quickly service recovers. RPO measures how much data can be lost.
+
+### 1.3 Challenges in practice
+
+| Challenge | What it involves |
+| --- | --- |
+| Data consistency | When failing over from the primary, the standby's data must fully match the primary's. |
+| Fast failure detection | Identify failures accurately and avoid false positives caused by issues such as network fluctuations. |
+| Automatic failover | Switch service to a standby without manual intervention. |
+| Split-brain prevention | Prevent multiple nodes from becoming primary at the same time in extreme situations such as network partitions. |
+| Performance cost | Replication and synchronization add overhead, creating a trade-off between availability and performance. |
+| Operational complexity | An HA architecture is more complex and requires more expertise from the operations team. |
+
+## 2. PostgreSQL replication
+
+PostgreSQL natively supports two kinds of replication: physical replication (streaming replication) and logical replication.
+
+### 2.1 Physical replication (streaming replication)
+
+**How it works.** The primary transmits write-ahead log (WAL) records to one or more standbys in real time or asynchronously. The standbys replay the records to stay in sync with the primary at the physical block level.
+
+**Characteristics**
+
+- Replication covers the entire database cluster.
+- Standbys are typically read-only and can take on some of the query load.
+- Physical replication provides the foundation for high availability.
+
+**Three acknowledgment levels.** PostgreSQL provides three synchronous acknowledgment levels to balance data safety and performance.
+
+| Level | How it works | When to use it |
+| --- | --- | --- |
+| `remote_write` | The primary returns after committing and waiting for the standby to receive WAL and write it to the operating system buffer. | When minimal write latency matters and a small amount of data loss is acceptable in extreme failures. |
+| `remote_flush` | The primary returns after committing and waiting for the standby to flush WAL to disk. | The recommended default to ensure zero data loss. |
+| `remote_apply` | After committing, the primary waits for the standby to replay the log and apply it to the data files. | When reads on the standby need to reflect the latest writes on the primary. |
+
+### 2.2 Replication slots
+
+PostgreSQL uses replication slots to track the WAL position received by downstream nodes. A slot keeps the primary from removing WAL files that a standby still needs, allowing replication to continue.
+
+**Important.** If a standby goes offline permanently, manually remove its replication slot. Otherwise, WAL will keep accumulating on the primary until it runs out of disk space.
+
+Inspect replication slot status with this query.
+
+```sql
+SELECT slot_name, slot_type, active, restart_lsn
+FROM pg_replication_slots;
+```
+
+### 2.3 Logical replication
+
+**How it works.** Logical decoding turns data changes from `INSERT`, `UPDATE`, and `DELETE` into a logical stream for replication. It follows a publication and subscription model.
+
+**Characteristics**
+
+- Replicate an individual table or a set of tables without replicating the entire database cluster.
+- Replicate selectively and across versions.
+- Write to the subscriber and support more complex topologies.
+
+**Main benefit.** By moving from a physical mirror to a logical stream of data changes, logical replication gives users precise control over what to replicate and where to send it.
+
+## 3. Comparing common high availability solutions
+
+The main approaches to high availability follow the methods recognized in the PostgreSQL documentation.
+
+![Comparison of PostgreSQL high availability mechanisms, representative tools, and their roles](/images/blog/postgresql-high-availability/figure-1-en.webp)
+
+### 3.1 repmgr: Lightweight streaming replication management
+
+repmgr is a tool suite dedicated to managing PostgreSQL streaming replication clusters. Its design is simple and requires minimal changes to existing systems.
+
+**Core mechanisms**
+
+- **Monitoring daemon.** Each node runs `repmgrd` to monitor cluster health in real time.
+- **Shared metadata.** A shared database stores information about the cluster topology.
+- **Failover.** repmgr compares LSNs to elect a primary automatically and supports a witness node to help prevent split-brain.
+
+**Strengths.** Simple configuration, low resource usage, a mature community, and low maintenance costs.
+
+**Limitations.** Basic split-brain protection, limited automation, and weaker support for cloud-native tooling.
+
+![Streaming replication and monitoring in a repmgr cluster](/images/blog/postgresql-high-availability/figure-2.webp)
+
+The primary and standby nodes synchronize through streaming replication. The `repmgrd` processes monitor each node in real time and enable automatic failover.
+
+### 3.2 Patroni: A recommended enterprise option
+
+Patroni is a PostgreSQL HA solution built around a distributed configuration store (DCS). It is one of the most popular choices for enterprise deployments.
+
+**Core mechanisms**
+
+- **DCS-based elections.** Patroni uses etcd or Consul, which are based on Raft, to elect a leader and prevent split-brain.
+- **Management daemon.** A Patroni process on each database node manages the lifecycle of the PostgreSQL instance.
+- **Automatic failover in seconds.** Patroni detects failures using DCS leases and automatically switches the primary and standby roles within seconds.
+
+**Strengths.** Extensive operational automation, strong data consistency, support for cloud-native deployments, and a very active community.
+
+**Operational requirement.** Deploying and maintaining a separate DCS cluster requires additional expertise.
+
+![Patroni high availability architecture with PostgreSQL nodes and etcd](/images/blog/postgresql-high-availability/figure-3-en.webp)
+
+### 3.3 Stolon: A cloud-native PostgreSQL architecture
+
+Stolon is designed for containerized Kubernetes environments and separates cluster management from data storage.
+
+**Core services**
+
+- **Proxy.** Provides the single client entry point and routes traffic.
+- **Keeper.** Manages the lifecycle of the local PostgreSQL instance.
+- **Sentinel.** Monitors the cluster and computes the optimal topology.
+
+**Strengths.** A decoupled cloud-native architecture, failover that is transparent to the client, and a control plane with no single point of failure.
+
+**Challenges.** The proxy layer adds network overhead. The number of components increases complexity, and the community is relatively quiet.
+
+![Stolon architecture with proxies, keepers, and sentinels](/images/blog/postgresql-high-availability/figure-4.webp)
+
+### 3.4 Pgpool-II: Connection pooling and high availability middleware
+
+Pgpool-II is a proxy between the application and PostgreSQL. It provides connection pooling, load balancing, and automatic failover.
+
+**Core capabilities**
+
+- **Middleware routing.** The application connects directly to Pgpool-II, which routes requests to the database.
+- **High availability.** Configure Watchdog to guard against a single point of failure in the middleware and use scripts to perform automatic failover.
+- **Request scheduling.** Pgpool-II supports read/write splitting, load balancing, and session pool reuse.
+
+**Strengths.** Transparent to the application, feature-rich, and lightweight to deploy and integrate.
+
+**Limitations.** A single point of failure remains possible, failover depends on scripts, and SQL parsing is relatively complex.
+
+![Pgpool-II request routing, Watchdog failover, and scheduling](/images/blog/postgresql-high-availability/figure-5-en.webp)
+
+### 3.5 Pacemaker and Corosync: Traditional enterprise clustering
+
+Pacemaker and Corosync provide general-purpose, open source cluster resource management. Scripted resource agents manage services including PostgreSQL.
+
+**Core components**
+
+- **Corosync communication layer.** Handles node heartbeats and quorum.
+- **Pacemaker cluster manager.** Defines and monitors resources and handles failover.
+- **Resource agents.** Scripts that start, stop, and monitor resources.
+- **STONITH fencing.** Forcibly isolates nodes involved in a split-brain condition.
+
+**Strengths.** Highly customizable, stable in enterprise environments, and supported by mature quorum and split-brain prevention mechanisms.
+
+**Limitations.** Highly complex configuration, limited automation, and poor cloud-native integration.
+
+![Components of the Pacemaker and Corosync cluster stack](/images/blog/postgresql-high-availability/figure-6.webp)
+
+Pacemaker and Corosync high availability architecture.
+
+### 3.6 Choosing a solution
+
+**First choice: Patroni**
+
+- Fits most scenarios, particularly cloud infrastructure and containerized Kubernetes environments.
+- Offers end-to-end operational automation, with an RTO under 30 seconds and an RPO of zero when paired with synchronous replication.
+- Leads in GitHub stars, with an active community and quick responses to technical questions.
+
+**Lightweight option: repmgr**
+
+- Suits small and midsize clusters where a short learning curve and quick rollout matter.
+- Balances features with ease of deployment and maintenance.
+
+**Cloud-native option: Stolon**
+
+- Suits environments built entirely on Kubernetes that need a strongly decoupled architecture.
+
+**All-in-one proxy: Pgpool-II**
+
+- Suits complex environments that need high availability, connection pooling, and read/write splitting at the same time.
+- Use it as a front-end proxy alongside Patroni or repmgr.
+
+**An option to consider carefully: Pacemaker and Corosync**
+
+- Recommended for traditional data centers that already use it widely or for deployments that require extensive customization.
+- For PostgreSQL-only deployments, the complexity of adding Pacemaker usually outweighs the benefits.
+
+## 4. Performance tuning and monitoring
+
+### 4.1 Memory tuning
+
+| Parameter | Purpose | Recommended value |
+| --- | --- | --- |
+| `shared_buffers` | The database's main cache for data blocks. | 25%–50% of physical memory. |
+| `work_mem` | Temporary memory for individual SQL operations such as sorts and hash joins. | Adjust for concurrency to avoid running out of memory. |
+| `maintenance_work_mem` | Memory for operations such as `VACUUM` and index creation. | Set a larger value to speed up maintenance. |
+| `effective_cache_size` | Tells the optimizer how much total cache is available. | 75% of physical memory. |
+
+### 4.2 WAL and checkpoint tuning
+
+WAL and checkpoint settings directly affect write performance and stability.
+
+| Parameter | Recommended value | Notes |
+| --- | --- | --- |
+| `wal_buffers` | 16MB | In-memory buffer for WAL. |
+| `max_wal_size` | 16GB–32GB | Increasing it can reduce checkpoint frequency and avoid I/O spikes. |
+| `min_wal_size` | 8GB | Set it to half of `max_wal_size`. |
+| `checkpoint_completion_target` | 0.9 | Smooths out I/O. |
+| `wal_writer_delay` | 200ms | Can be lowered for workloads with frequent writes. |
+
+Increasing WAL capacity and tuning checkpoints can smooth out I/O and improve throughput.
+
+### 4.3 Connections and concurrency
+
+- Set `max_connections` according to the available resources and avoid an unnecessarily high value.
+- Use a PgBouncer connection pool to reduce the cost of repeatedly opening and closing connections and avoid exhausting them.
+
+### 4.4 Monitoring with Prometheus and Grafana
+
+**Recommended architecture**
+
+- **Prometheus.** An open source time-series database that collects and stores metrics.
+- **`pg_exporter`.** Exports PostgreSQL metrics.
+- **Grafana.** Presents metrics in dashboards.
+
+**Key metrics**
+
+- **Connections and sessions.** Active connections and the share of the connection limit in use.
+- **Replication.** Primary-to-standby lag and replication slot status.
+- **Performance and resources.** QPS and TPS, slow queries, and CPU, memory, and I/O load.
+
+**Key query for monitoring replication**
+
+```sql
+SELECT pid, application_name, client_addr, state, sync_state,
+pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS total_lag
+FROM pg_stat_replication;
+```
+
+If `total_lag` exceeds a threshold such as 1GB, raise an alert immediately and investigate.
+
+## 5. Troubleshooting and incident response
+
+### 5.1 Four steps for diagnosing a failure
+
+1. **Observe symptoms and gather information.** Check application errors, database cluster status, system resources, and relevant logs.
+2. **Analyze the cause and locate the problem.** Work out whether the failure comes from the network, hardware, or configuration.
+3. **Plan and perform the recovery.** Address the specific problem and back up the data before taking action.
+4. **Review and improve.** Analyze the root cause and update the incident response plan.
+
+### 5.2 Common failure 1: Excessive replication lag
+
+**Symptom.** The gap between the standby and primary LSNs keeps growing, and the standby falls far behind.
+
+**Common causes**
+
+- A heavy write workload on the primary generates WAL too quickly.
+- The standby has insufficient CPU, memory, or I/O capacity.
+- Network bandwidth between the primary and standby is a bottleneck.
+- A long-running transaction on the standby blocks WAL replay.
+
+**Remedies.** Optimize writes on the primary or upgrade the standby hardware, increase network bandwidth, and terminate blocking long-running transactions.
+
+### 5.3 Common failure 2: Interrupted replication
+
+**Symptom.** `pg_stat_replication` shows no standby connection and the standby logs report connection errors.
+
+**Common causes**
+
+- The network has failed or a firewall is blocking it.
+- The replication user's permissions or password are incorrect.
+- WAL has been removed because no replication slot was protecting it.
+- The standby is low on disk space.
+
+**Remedies.** Fix network or firewall problems and correct the permissions. Configuring a replication slot is the most effective way to keep the primary from removing WAL prematurely.
+
+### 5.4 Common failure 3: Automatic failover fails
+
+**Symptom.** The standby fails to promote automatically after the primary goes down, interrupting cluster service.
+
+**Common causes**
+
+- A Patroni or `repmgrd` process has failed.
+- The DCS cluster (etcd or Consul) is unavailable, preventing an election.
+- The standby's replication lag exceeds the failover threshold.
+- Configuration files contain errors or permissions are insufficient.
+
+**Remedies.** Check the processes and their logs, repair the DCS cluster, and manually promote or rebuild the standby.
+
+### 5.5 Common failure 4: Split-brain
+
+**Symptom.** A network partition causes several nodes to become primary and accept writes independently, leaving the data severely inconsistent.
+
+**Prevention**
+
+- Use at least three nodes or a witness to establish a majority.
+- Use a DCS-based consensus solution such as Patroni or Stolon.
+- In shared-storage deployments, use STONITH to fence the old primary.
+
+**Incident response**
+
+1. Immediately disconnect all suspected primaries from the application.
+2. Compare the data and identify the node with the latest complete copy.
+3. Force the new primary to take over and synchronize the other nodes.
+4. Restore service and investigate the underlying network cause.
+
+## 6. Summary and outlook
+
+### 6.1 Key takeaways
+
+| Area | Takeaway |
+| --- | --- |
+| Solution selection | Choose based on workload scale and consistency requirements. Physical replication is the mainstream approach. |
+| Architecture | Address consistency, failure detection, and split-brain prevention. Use load balancing to make failover transparent. |
+| Performance tuning | Tune memory, WAL, and connections. |
+| Monitoring and operations | Establish monitoring and alerts across the stack and document incident response procedures in detail. |
+| Regular drills | Practice failover and incident response regularly so the team is ready for real incidents. |
+
+### 6.2 Emerging trends
+
+- **AI-assisted operations.** Use machine learning to predict failures and automatically identify performance bottlenecks, shifting from reactive response to proactive prevention.
+- **Deeper cloud-native and service mesh integration.** Integrate Kubernetes deployments with tools such as Istio for granular traffic control and end-to-end observability.
+- **Multi-primary architectures and distributed SQL.** Use extensions such as Citus to move toward distributed deployments and overcome single-primary bottlenecks.
+- **New hardware.** Use NVMe SSDs and RDMA to improve performance.
+- **Serverless.** Create instances on demand and scale automatically to reduce operational costs significantly.
+
+PostgreSQL will become smarter, more efficient, and more cloud-native. Technology integration and architectural improvements will keep redefining the standard for database high availability.

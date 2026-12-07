@@ -1,0 +1,95 @@
+---
+slug: "postgresql-contributor-without-writing-code"
+title: "How I Became a PostgreSQL Contributor Without Writing Code"
+date: "2026-08-21"
+author: "类延良"
+category: "PostgreSQL"
+image: "/images/blog/covers/postgresql-contributor-without-writing-code.webp"
+tags: ["PostgreSQL", "Community", "Open Source", "Contribution"]
+description: "Yanliang Lei shares how he contributed to PostgreSQL by reviewing documentation, testing new features, and reporting bugs without writing code."
+---
+
+This article is adapted from a HOW 2026 talk by Yanliang Lei, a PostgreSQL contributor.
+
+I have contributed to PostgreSQL 14, 15, 16, and 18. To put it simply, my contributions have mostly been bug reports. The first bug I reported was actually in PostgreSQL 13, which is how my name made it into the PostgreSQL 14.0 release notes. This January (actually last December), I found another bug in PostgreSQL 18.1. I expect my name to appear in the PostgreSQL 19.0 release notes when it comes out this September.
+
+I'll cover four things: what it means to be a contributor, how to contribute to PostgreSQL, what you get out of it, and, most importantly, how I made my own contributions.
+
+## 1. What it means to be a contributor
+
+The event brochure calls me a “Contributor,” but strictly speaking, I am not one of the officially recognized core contributors. PostgreSQL has strict criteria for recognizing contributors. The project keeps a public list with categories including Core Team, Major Contributors, Significant Contributors, Past Major Contributors, and Past Contributors. You can find it on the [PostgreSQL contributors page](https://www.postgresql.org/community/contributors/).
+
+## 2. How to contribute to PostgreSQL by reporting bugs
+
+What I mainly do is report bugs. Here is how the process works.
+
+### 1. Create an account
+
+First, create an account or sign in at [postgresql.org](https://www.postgresql.org). Registration includes a reCAPTCHA challenge, which often fails to load when accessed from China. I asked friends in the IvorySQL community abroad to help me register. There may be other ways to resolve the problem.
+
+### 2. Submit a bug report
+
+Use the [PostgreSQL bug reporting form](https://www.postgresql.org/account/submitbug/). The system assigns a bug number after you submit the report.
+
+### 3. Follow the discussion
+
+There are two ways to follow up.
+
+- Check notifications sent to the email address you registered with.
+- Go directly to the pgsql-bugs mailing list and find your report in the archive by year and month.
+
+I spent many years as an Oracle DBA and used Oracle's support platform, formerly called MOS and now called My Oracle Support. Normal access to that service requires payment. Anyone can report a bug to the PostgreSQL community for free, so the barrier to getting involved is much lower.
+
+![Types of contributions recognized by the PostgreSQL project](/images/blog/postgresql-contributor-without-writing-code/figure-1-en.webp)
+
+## 3. What do contributors get out of it?
+
+The community encourages contributors by giving them physical keepsakes.
+
+The best-known example is the commemorative coin. Each major version gets its own coin, roughly the size of an AA battery. After I contributed to PostgreSQL 15, I got an email that went something like this: “Thank you for contributing to PostgreSQL 15. We'd like to send you a commemorative coin. Please reply with your mailing address, or let us know if you'd prefer to decline.” Of course, I accepted and sent my address.
+
+![PostgreSQL 15 contributor gift email and commemorative coin](/images/blog/postgresql-contributor-without-writing-code/figure-2.webp)
+
+Mark Wong, who also attended this conference, was in charge of distribution. He told me the coin was on its way and gave me a USPS tracking number. I kept checking, but the package never made it past Beijing Capital International Airport. My guess is that it couldn't clear customs because I hadn't provided my ID number. In the end, I never received the coin.
+
+Later, the IvorySQL community team at Highgo Software took over distribution of PostgreSQL contributor coins within China, resolving the customs problem.
+
+I also received a promotional T-shirt that FerretDB sent from Latvia. That time I provided my ID number, and the delivery went through.
+
+![PostgreSQL 16 contributor T-shirt from FerretDB](/images/blog/postgresql-contributor-without-writing-code/figure-3.webp)
+
+## 4. How I made my contributions
+
+Finding a PostgreSQL bug without touching the code is hard. My background is as an Oracle DBA and as a product manager for data synchronization software based on logical replication. I've mainly found bugs in two ways.
+
+### 1. Start by organizing the parameter documentation
+
+As I was systematically organizing the PostgreSQL 13 configuration parameters, I found that its official documentation lacked the kind of clear tables I was used to in Oracle. Oracle's documentation lists the parameter name, data type, permitted range, whether a restart is required, the unit such as KB or MB, and whether a standby can use a different value. PostgreSQL 13 had tables, but they were less systematic.
+
+So I went through the documentation by hand and checked each parameter's category, minimum and maximum values, and restart requirements in the `pg_settings` view. I found that the category for one parameter in `pg_settings` differed from the category described in the official documentation. The query result and the documentation disagreed.
+
+I submitted a bug report, the community confirmed it, and after the fix my name appeared in the PostgreSQL 14.0 release notes.
+
+### 2. Test new features
+
+New features are a good place to look for bugs, since it is easy to overlook cases when developing them.
+
+This February (actually last December), I was working on logical replication software and needed to look at DDL support. PostgreSQL 18 added the ability to name `NOT NULL` constraints and rename them later. I decided to test the rename feature.
+
+The client reported that the rename had succeeded, but when I queried the system catalog again, the constraint name hadn't changed. The two results disagreed, so it was clearly a bug. I reported it, it was confirmed, and an engineer from EDB fixed it.
+
+### 3. Another pain point: Identifying which sequence a column uses
+
+Here's another problem we encountered while building logical replication software. PostgreSQL allows sequences in different schemas to share the same name. When working on logical replication or data synchronization, we need to know exactly which sequence in which schema a given table column refers to.
+
+How do you quickly distinguish two sequences with the same name?
+
+Oracle has data dictionary views such as `dba_tab_cols` that let you find the answer with one SQL statement. In PostgreSQL, it takes more work. The current `search_path` can affect the results, which makes the sequences easy to confuse.
+
+We eventually wrote a long query joining multiple catalogs, including `pg_attribute`, `pg_class`, and `pg_depend`. We also had to parse `attidentity` or a default expression such as `nextval('schema.seq')` to locate the sequence. The query ran to many lines.
+
+![Excerpt from the SQL query used to identify a column's sequence, including the leading wildcard in the LIKE pattern](/images/blog/postgresql-contributor-without-writing-code/figure-4-en.webp)
+
+We did find a way to get the answer, but from the perspective of someone using database administration tools, I found this feature cumbersome in PostgreSQL. It was a real pain point in my work.
+
+That's how I went from writing no code to becoming a PostgreSQL contributor. Thank you to everyone who has contributed to PostgreSQL!

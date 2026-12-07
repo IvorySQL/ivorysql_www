@@ -1,0 +1,267 @@
+---
+slug: "postgresql-hacker-contribution-lessons"
+title: "Becoming a PostgreSQL Hacker: Experience and Lessons from a Community Developer"
+date: "2026-10-19"
+author: "厉超"
+category: "PostgreSQL"
+image: "/images/blog/covers/postgresql-hacker-contribution-lessons.webp"
+tags: ["PostgreSQL", "Community", "Open Source", "Contribution"]
+description: "In this HOW 2026 talk, Chao Li explains PostgreSQL community governance and how to contribute, and shares lessons about patch review, benchmarking, and the use of AI."
+---
+
+This article is adapted from a HOW 2026 talk by Chao Li, Chief Architect at Highgo Database.
+
+## Introduction
+
+PostgreSQL is one of the world's most advanced open-source relational databases. Its success comes from both excellent code quality and a healthy, open, and sustainable community.
+
+As of 2026, the PostgreSQL community had 31 committers, seven Core Team members, and thousands of active contributors around the world. China was still relatively underrepresented in the international community, with only one committer from China at the time, Richard Guo. That is both a fact and an opportunity.
+
+Chao Li works at Highgo Database as an engineer contributing to the PostgreSQL community. Before joining Highgo, he spent 15 years in research and development at Lucent and 12 years at VMware. He has nearly 30 years of programming experience. He joined Highgo in July 2025 and began contributing to the PostgreSQL community. Based on his talk at the HOW 2026 Open Source Ecosystem Conference and PostgreSQL Summit, this article explains how the community is governed, how to contribute in practice, and what he learned in nearly a year. He hopes it will be a practical reference for developers in China who want to contribute.
+
+## 1. How the PostgreSQL community is governed
+
+### 1.1 How the community operates
+
+PostgreSQL has its own way of working, which differs fundamentally from that of a traditional commercial software company.
+
+**Open to everyone.** The community welcomes experienced members and complete beginners alike. Anyone who can communicate in English can take part.
+
+**No full-time employees of the project.** PostgreSQL itself does not pay anyone a salary to work for it. People work for their own companies and contribute in their spare time or during work hours their employers make available. In that sense everyone contributes part-time.
+
+**No conventional organizational structure.** The community does not have the same organizational structure as a traditional company or hold routine management meetings. Some people assume the Core Team meets regularly to decide the project's direction. In practice, PostgreSQL has more than 60 conferences a year worldwide. These are opportunities for core members and contributors to meet and talk.
+
+**Open discussion with responsibility for final decisions.** The author describes this as “democratic centralism.” The democratic part is that everyone's opinion is respected, whether they are a veteran or a newcomer. Anyone can review a submitted patch, and useful feedback will be taken seriously. A patch cannot move forward if its author leaves substantive feedback unresolved. The centralized part concerns final decisions. A committer usually has the final say on code, while the Core Team provides direction on larger technical choices.
+
+**Pragmatism comes first.** PostgreSQL's code is of a very high standard, though it still has imperfections. Since the project relies on contributors working on that part-time basis and the 31 committers have limited time, the community values practical results over formal perfection. If something affects users and constitutes a bug, it will be fixed. Small imperfections in the code may not warrant a patch.
+
+**A highly permissive license.** PostgreSQL has one of the world's most permissive open-source licenses. It attracts companies that build commercial services around PostgreSQL, and those companies give back by letting employees work on the project, providing sponsorship, and offering other support. This creates a positive cycle.
+
+**Email is the main communication tool.** PostgreSQL conducts its discussions, code review, and decision-making through mailing lists.
+
+### 1.2 How to contribute code
+
+The standard code contribution process is:
+
+1. **Find an idea.** Identify a bug to fix or a feature to add.
+2. **Write the code.** Implement the change and test it thoroughly.
+3. **Create a patch file.** Prepare all of the changes.
+4. **Submit it to the community.** Email the patch to the `pgsql-hackers` mailing list.
+5. **Get it reviewed.** Community members, usually people interested in that area, reply with their feedback.
+6. **Revise it.** Address the feedback and email a new version of the patch to the list.
+7. **Have the patch committed.** If a committer notices and approves it, they commit it to PostgreSQL's main branch.
+
+![The PostgreSQL patch workflow from finding an issue to drafting, submitting, reviewing, revising, and committing a patch](/images/blog/postgresql-hacker-contribution-lessons/figure-1.webp)
+
+### 1.3 Community roles and contributor recognition
+
+The article presents the PostgreSQL contributor roles and levels of recognition in this order:
+
+**Hacker.** Everyone who participates in PostgreSQL code contributions is a hacker, from someone as experienced as Tom Lane to a newcomer who has reviewed just one patch.
+
+**Significant Contributor.** Someone who has made several important contributions on an ongoing basis in recent years. By community convention, this often takes three or four years of sustained contributions, though especially strong contributions may earn recognition in about two years. The designation is formally recognized by PostgreSQL.
+
+**Major Contributor.** Someone who has contributed consistently over many years and had a substantial positive impact on PostgreSQL's development. That impact can come from code, organizing events, documentation, or other work.
+
+**Committer.** Someone with permission to commit to the PostgreSQL repository. At the time, there were 31 committers worldwide and one from China, Richard Guo. The qualifications described in the talk include:
+
+- Many contributions to the project over several years.
+- Multiple ongoing code contributions.
+- Maintaining one or more areas of the codebase.
+- A record of reviewing patches and helping other contributors with them.
+- High-quality code that needs very little modification before it is committed.
+- A thorough understanding of how patches are accepted and the standards they must meet.
+
+Existing committers nominate and vote on new committers, generally once a year.
+
+**Core Team.** The Core Team had seven members at the time. It is the PostgreSQL community's final decision-making body. Its responsibilities include:
+
+- Coordinating releases.
+- Providing a channel for confidential communications.
+- Issuing policy statements.
+- Managing access, including commit privileges and infrastructure access.
+- Handling disciplinary matters.
+- Making difficult decisions when no consensus can be reached.
+
+The Core Team generally stays out of matters that are suited to public discussion, such as technical direction and promotion. Current Core Team members appoint new members.
+
+## 2. How to contribute to the community
+
+### 2.1 Choosing and configuring email tools
+
+Email is central to communication in the PostgreSQL community, so the choice of tools and how they are used both matter.
+
+**Email provider.** The author's personal recommendation is Gmail. After trying several providers when he began contributing, he found Gmail worked best with the PostgreSQL community's email practices. The web interfaces of services commonly used in China, such as 163 and 126, handle the expected email format less reliably, which can lead to formatting problems.
+
+**Email client.**
+
+- On Apple platforms, the built-in Mail app is sufficient.
+- On other platforms, he recommends Thunderbird, which is widely used in the community.
+
+**Email format.**
+
+- Prefer plain text over rich text. PostgreSQL email is preserved in the Mail Archive, which does not handle rich text well.
+- Place each reply underneath the relevant quoted passage. This is inline, point-by-point replying. Avoid top-posting, which means putting the reply at the top of the message. Many email clients default to top-posting, so pay attention to this setting.
+- PostgreSQL community emails often begin with “Hi,” without naming a specific person. This is a community convention equivalent to “Hi all,” and is considered polite.
+
+### 2.2 Registering a community account
+
+1. Register a [PostgreSQL account](https://www.postgresql.org/account).
+2. Set a primary and a backup email address.
+3. After registering, learn who is active in the community. See the [Core Team list](https://www.postgresql.org/community/contributors/) and the [committer list](https://www.postgresql.org/developer/committers/).
+
+### 2.3 Subscribing to mailing lists
+
+Use [PostgreSQL mailing list management](https://lists.postgresql.org/manage/) to subscribe to the relevant lists. Common ones include:
+
+- `pgsql-hackers` for code discussions. This is the one used most often for day-to-day contribution work.
+- `pgsql-bugs` for reporting bugs.
+- `pgsql-translators` for translation issues.
+- `pgsql-general` for general questions.
+
+**A reminder.** Do not send test messages to a community mailing list when you are unsure whether your email client is configured correctly. Someone on the list will quickly flag them.
+
+### 2.4 Message ID: the key to tracking email
+
+Every email has a Message ID. In your email client, open the raw source and find the field in the message headers.
+
+In the PostgreSQL community, the ID of a patch is the Message ID of the email that started its thread. CommitFest and other tools use this ID to identify a patch when you add it.
+
+Use this URL pattern to open a message from the PostgreSQL archive:
+
+```text
+https://www.postgresql.org/message-id/[MessageID]
+```
+
+### 2.5 CommitFest
+
+Patches are submitted by email and can get lost in the volume of messages. PostgreSQL provides [CommitFest](https://commitfest.postgresql.org/) to track their status.
+
+**Registration.** After registering, there is a cooling-off period of about a week during which you cannot log in. The author recommends registering early.
+
+CommitFest helps contributors:
+
+- Track the current status of a patch.
+- Get automatic CI feedback from a full test suite that runs across systems.
+- Find patches that need review.
+- Mark a patch “Ready for Committer” after review so a committer is more likely to see it.
+
+CommitFest is for tracking. Discussion still takes place on the mailing list.
+
+## 3. Experience and lessons
+
+### 3.1 What helped
+
+#### 1. Be patient with replies
+
+Working in the community differs considerably from working at a company. At work, response time can matter more than precision. You might reply to an email in five minutes and clarify small issues in a follow-up.
+
+Community discussion moves at a different pace. Contributors are distributed across the world and contribute part-time, so email replies can be delayed. Whether writing or replying, there is no need to rush to respond in an hour or two, or even in a day or two. An accurate, clear, well-written message matters more than a quick response.
+
+#### 2. Review patches and build your knowledge a piece at a time
+
+PostgreSQL is large and complex. It is difficult to study the entire system methodically, and what you learned in one part can be easy to forget as you move to the next. Reviewing a patch gives you a concrete task while learning a particular module.
+
+For the author, each patch review added a small piece to his understanding of PostgreSQL. Over time, the overall picture became clearer. Knowledge gained through review was deeper and lasted longer than knowledge gained just by reading documentation without a task in mind.
+
+Reviewing patches and testing the related code also reveals opportunities to write your own patches, creating a positive cycle.
+
+#### 3. Be careful when identifying memory leaks
+
+PostgreSQL manages memory through memory contexts. Individual allocations do not always need to be freed explicitly, because the context will ultimately reclaim them together.
+
+You may see one function explicitly free memory when a similar function does not. That is not necessarily a bug, and both approaches might be valid. A patch to “fix” such a difference might or might not be accepted, depending in part on the committer's workload. When committers are busy, they are often unreceptive to changes that address small imperfections. Treat apparent memory leaks with care.
+
+#### 4. Support performance claims with data
+
+People learning C are often taught that bit shifts are faster than multiplication, but modern compilers can perform that transformation automatically. Changing `*2` to `<<1` therefore does not produce a practical performance gain on its own.
+
+If you have made a real algorithmic improvement, back it up with data. Tom Lane said in an email that a gain above 5% could be presented as a performance optimization if benchmark data supported it. An unmeasured, hypothetical improvement of 1% to 2% is not worth emphasizing.
+
+#### 5. Follow recent commits and look for the right opening
+
+A patch may go unnoticed for months or even half a year. If a similar change is committed, it can be a good moment to revisit and update your patch and draw the community's attention to it again.
+
+#### 6. Pay attention to when you submit
+
+Monthly PostgreSQL commit counts from April 2023 to March 2026 show these patterns:
+
+- **Overall growth.** Commit counts rose from year to year, which the author sees as a sign of a consistently active and healthy community.
+- **An annual cycle.**
+  - March is the high point each year.
+  - Activity starts to decline in April.
+  - May and June are the low point.
+  - Activity starts picking up again in July.
+
+![Monthly PostgreSQL commits from April 2023 to March 2026 and the three-month moving average](/images/blog/postgresql-hacker-contribution-lessons/figure-2.webp)
+
+April is the next release's feature freeze. At that point the project stops accepting new features and focuses on fixing bugs already found. May and June are spent testing the upcoming release, so commit counts fall. When the release branch is created in July, development opens to new features again and commit counts start to recover.
+
+Timing matters for newcomers. A new feature submitted in May may wait three months for a reply, while one submitted in July might get a response the next day. If nobody replies to a patch, do not get discouraged. It may simply be the timing.
+
+### 3.2 Lessons from mistakes
+
+#### 1. Put quality before speed
+
+The author received blunt feedback many times in the community, mainly because he initially tried to respond as quickly as possible. Rushing a reply makes mistakes more likely. A small mistake can stand out when many people are following the same thread.
+
+Take the time to make every line of code and every email as good as possible, and avoid preventable mistakes. It is fine to disagree with other people. The key is to avoid elementary errors you could have caught.
+
+#### 2. Do not send small patches indiscriminately
+
+Avoid flooding the community with minor patches that supposedly fix memory leaks or promise gains that do not matter. There are plenty of such changes to make, but sending too many does nothing for your reputation or growth. It can leave the impression that you are just trying to get noticed.
+
+#### 3. Build and test before submitting a patch
+
+At a minimum, make sure the code compiles and the tests pass before sending it to the community. Submitting a patch without this basic verification wastes reviewers' time and damages your credibility.
+
+## 4. Using AI
+
+### 4.1 Recognize where AI helps
+
+AI can be a substantial help, including when contributing to PostgreSQL.
+
+It can help you:
+
+- Learn the background behind a change.
+- Polish email, especially if English is not your first language.
+- Review patches.
+- Generate code.
+
+### 4.2 Use AI with care
+
+**Take responsibility for what your email says.** AI can polish the wording, but the ideas and substance must be yours. You can use AI-assisted wording, as long as you take responsibility for the views and technical proposals in the message.
+
+**Manually verify AI review feedback.** In the author's experience, more than 80% of comments from AI patch reviews were wrong or unacceptable. They can still give you a useful starting point. Verify each suggestion yourself and decide whether it is valid.
+
+**Do not submit generated code directly.** In the few months before the talk, the author found that code generated by tools such as Codex was improving noticeably. In a complex system like PostgreSQL, their proposed solutions often still fall short of the best approach. Before the community can consider accepting a change:
+
+- Understand every line of generated code yourself.
+- Refine and optimize it by hand to find the best solution.
+
+**The community is cautious about AI-generated code.** In the author's assessment at the time, AI could not fully generate ready-to-submit PostgreSQL code for changes beyond very small edits of one or two lines. The community is cautious about code generated directly by AI that the contributor has not fully worked through. If you use AI, understand everything yourself and use that understanding to refine the change before submitting it.
+
+### 4.3 The author's view
+
+> “AI helps me do the work, but it cannot do my thinking for me.”
+
+## Conclusion: the PostgreSQL community needs more participation from China
+
+The article's community statistics point to steady, healthy growth in PostgreSQL. The number of commits rises from year to year, and more people around the world are contributing. China remains underrepresented in the international community, with one of the 31 committers coming from China at the time.
+
+The author sees this primarily as a matter of participation and persistence rather than ability. The community's roles give contributors a clear path to develop, from hacker to Significant Contributor, Major Contributor, and committer, and on to the Core Team. Developers in China can make progress along that path by contributing consistently, paying attention to quality, and building experience patiently.
+
+Highgo Database views the PostgreSQL open-source community as fundamental to its work. It encourages staff to contribute and has built a strong open-source culture. That company support helps individuals participate in the community.
+
+Open source offers a way to pursue long-term goals. The author looks forward to seeing more developers from China join the PostgreSQL hackers.
+
+## Further resources
+
+| Resource | Link | What it is for |
+| --- | --- | --- |
+| PostgreSQL account | [Register](https://www.postgresql.org/account) | Set a primary and backup email address |
+| Core Team list | [Contributors](https://www.postgresql.org/community/contributors/) | Find members of the Core Team |
+| Committer list | [Committers](https://www.postgresql.org/developer/committers/) | Find who can commit code |
+| Mailing list management | [Manage mailing lists](https://lists.postgresql.org/manage/) | Subscribe or unsubscribe |
+| CommitFest | [CommitFest](https://commitfest.postgresql.org/) | Track patches |
+| Mail Archive | [pgsql-hackers archive](https://www.postgresql.org/list/pgsql-hackers/) | Read earlier discussions |

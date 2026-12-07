@@ -1,0 +1,466 @@
+---
+slug: "postgresql-eav-data-modeling-performance"
+title: "From Four Hours to 15 Seconds: A PostgreSQL Data Modeling Lesson"
+date: "2026-11-24"
+author: "Mark Wong"
+category: "PostgreSQL"
+image: "/images/blog/covers/postgresql-eav-data-modeling-performance.webp"
+tags: ["PostgreSQL", "Data Modeling", "EAV", "hstore"]
+description: "In his HOW 2026 talk, Mark Wong shows how a historical PostgreSQL system cut a customer export from four hours to 15 seconds by changing where it pivoted data and how it stored attributes."
+---
+
+A data-model redesign was supposed to make the database easier to administer. Instead, it made exports that once took seconds run so slowly that some never finished.
+
+With the new system already in production and no easy way to roll it back, the development team tried several approaches. They processed the data in Python middleware, moved the transformation into PostgreSQL with `crosstab()`, and finally reorganized the data with `hstore`. On the same customer dataset, they brought the export time down from about four hours to about 15 seconds.
+
+The case goes beyond SQL tuning. It is an account of practical experimentation with database architecture, data models, and performance testing.
+
+At HOW 2026, PostgreSQL Major Contributor Mark Wong presented “An Adventure in Data Modeling: The Entity-Attribute-Value (EAV) Data Model.”
+
+Using the evolution of a marketing company's database as a case study, he explained the performance problems the team encountered with EAV and how PostgreSQL extensions helped them improve the system step by step.
+
+The talk raised a question for database developers. Does a model that looks more flexible and easier to maintain still work well at scale?
+
+## 1. The original system: fast exports, growing administrative costs
+
+The story begins at a marketing company.
+
+The company provided data management services to customers. It helped them maintain contact information such as email addresses, names, favorite databases, and customer-defined attributes.
+
+Because different customers needed different attributes, the system had to accommodate both large numbers of contacts and fields that could vary from customer to customer.
+
+### 1. Each customer had its own data partition
+
+Around 2010, the system partitioned its data using PostgreSQL table inheritance.
+
+It split data horizontally by customer. Each customer had a separate collection of more than ten child tables, with one table dedicated to contact details.
+
+This layout made it straightforward to export an individual customer's data. For example, the team could export contacts using PostgreSQL's `COPY` command:
+
+```sql
+COPY persons_5432
+TO '/tmp/persons-5432.csv'
+WITH (FORMAT CSV);
+```
+
+The absolute path tells PostgreSQL to write the CSV file on the database server. The operation requires the appropriate database privileges, and the PostgreSQL server process must have write access to the destination. To save the file on the client instead, use the `psql` client's `\copy` command.
+
+In the original system, an export usually finished within seconds even when the table contained about a million records.
+
+Other problems emerged as the customer base grew.
+
+### 2. More than 40,000 customers meant more than a million database objects
+
+With more than 40,000 customers and separate child tables for each one, the database's system catalogs held more than a million objects, including large numbers of tables and indexes.
+
+This created several administrative challenges.
+
+First, cross-customer queries and reporting became more complicated. Counting all contacts managed by the platform, for example, could require a query to access many inherited child tables.
+
+In that setup, querying a parent table and roughly 40,000 child tables required acquiring around 40,000 relation locks on the children. Joining other tables with similar inheritance structures increased that number further.
+
+Second, schema changes and day-to-day maintenance became more expensive.
+
+Adding contact attributes for customers could involve `ALTER TABLE` on the relevant tables. Some changes require stronger table locks, which made planning and running those operations more complicated given the number of objects.
+
+Finally, backups took a long time.
+
+Wong recalled that the database held less than 1 TB of data, yet a logical backup with `pg_dump` took more than 24 hours because it had to process so many objects.
+
+The number of objects and the way the data was organized mattered alongside the overall data volume.
+
+The design kept individual customer exports fast, but maintenance and operations across tables grew increasingly difficult.
+
+## 2. The first redesign: fewer partitions and an EAV model
+
+To address those problems, the team decided to undertake a substantial database redesign.
+
+The redesign involved three main changes.
+
+First, it reorganized the roughly 40,000 customer-specific partitions into about 1,000 fixed partitions. The data was distributed more evenly, with about 1 GB in each partition.
+
+Second, it introduced custom Python middleware between the web service and the database to handle data transformations.
+
+Third, and most important to this talk, it moved contact details to an EAV data model.
+
+### 1. What is EAV?
+
+EAV stands for entity–attribute–value.
+
+In a conventional relational table, several attributes of an entity can be stored in a single row:
+
+| email | first_name | last_name | favorite_database |
+| --- | --- | --- | --- |
+| mark@example.com | Mark | Wong | PostgreSQL |
+
+The columns are typically defined when the table is created. Adding a business attribute can require a schema change.
+
+EAV organizes the data differently. It manages entities, attribute definitions, and values separately.
+
+In this example, the design had three logical parts:
+
+- **Entity** records the contact and identifying information.
+- **Attribute** defines the properties a contact can have and their data types, such as a name or favorite database.
+- **Value** stores the specific value of an attribute for a contact.
+
+A contact's attribute values, previously stored in one row, now occupy multiple rows. For example, a query could return:
+
+| email | attribute_name | value |
+| --- | --- | --- |
+| mark@example.com | first_name | Mark |
+| mark@example.com | last_name | Wong |
+| mark@example.com | favorite_database | PostgreSQL |
+
+This example is simplified. The actual implementation also used identifiers to relate entities, attributes, and values.
+
+To preserve the different data types of business attributes, the team used separate columns in the value table for text, numeric, Boolean, and date values.
+
+![Entity, attribute, and typed value relationships in the EAV model](/images/blog/postgresql-eav-data-modeling-performance/figure-1.webp)
+
+### 2. Why did the team choose EAV?
+
+EAV had some advantages for the business requirements at the time. The most important was its flexibility when adding contact attributes.
+
+Suppose a customer wants to add a “favorite fruit” field. In a conventional table, adding the field might require `ALTER TABLE`. With EAV, the application can insert an attribute definition and its corresponding value rows.
+
+That lets the team add business attributes without frequently changing the contact table's columns. It can manage attributes and their data through `INSERT`, `UPDATE`, and `DELETE` operations.
+
+EAV can also describe data with many possible attributes when each entity has only a particular subset.
+
+That flexibility came at a cost. Data previously available in one row is scattered across multiple value rows. An application that needs the familiar layout of one row per contact and one column per attribute must transform it.
+
+Type validation, business constraints, and application-level mapping also become more complicated.
+
+The team initially used its custom Python middleware for the transformation.
+
+From a design perspective, that seemed like an acceptable trade-off. The practical problems gradually emerged after launch.
+
+## 3. The performance crisis: exports jumped from seconds to hours
+
+The size of an EAV value table depends on both the number of contacts and the number of attribute values each contact actually has.
+
+For example, under the design used here, a contact with 120 separately stored values would occupy 120 value rows.
+
+With millions of contacts, the number of value rows can grow rapidly.
+
+Wong showed the three largest customer datasets at the time:
+
+| Customer | Contacts | Attributes | Value rows |
+| --- | --- | --- | --- |
+| 1 | 1,000,000 | 120 | 120,000,000 |
+| 2 | 2,000,000 | 50 | 100,000,000 |
+| 3 | 700,000 | 100 | 700,000 |
+
+These figures come from the original presentation. The number of stored EAV value rows need not equal the number of entities multiplied by the number of defined attributes. The slides do not give further details about how attributes were distributed in the third dataset.
+
+The export performance was the surprise.
+
+### 1. The application-layer transformation became a bottleneck
+
+In the original model, all of a contact's attributes were already in one row, so the system could export them directly to CSV.
+
+With EAV, the system first had to combine multiple value rows to restore the conventional table layout.
+
+This transformation is commonly called data pivoting. It converts attribute values organized in rows into columns.
+
+![Pivoting rows of EAV attributes into one row per contact](/images/blog/postgresql-eav-data-modeling-performance/figure-2.webp)
+
+At first, the Python middleware performed the pivot.
+
+As data volumes grew, exports slowed dramatically and hit several kinds of timeouts:
+
+- PostgreSQL statement timeouts.
+- HTTP request timeouts in the web service.
+- TCP/IP idle-connection timeouts on network devices.
+
+To isolate the problem, the team separated the Python processing code from the web service and ran the export directly in the database system's environment.
+
+The results were poor.
+
+| Customer | Value rows | Python processing time |
+| --- | --- | --- |
+| 1 | 120 million | DNF |
+| 2 | 100 million | DNF |
+| 3 | 700,000 | About 4 hours |
+
+DNF stands for “Did Not Finish.” These tests yielded no complete execution time.
+
+Even for the smaller third dataset, exporting the data took about four hours.
+
+![Export results for three customers with Python middleware](/images/blog/postgresql-eav-data-modeling-performance/figure-3.webp)
+
+### 2. Why was the overhead so high?
+
+The source of the overhead was the change in how the system organized and accessed its data. EAV could store large quantities of data.
+
+In the original model, a contact's attributes were stored together in one row. With EAV, those attributes were split across multiple rows.
+
+To export a conventional table containing all contacts, the system must combine those values. That can mean additional reads, joins, grouping, and pivoting. With hundreds of millions of value rows, these operations may produce a large volume of intermediate data.
+
+When application code performs most of the transformation, moving data out of the database, creating objects, and managing memory can add more overhead.
+
+Queries for a specific attribute can still perform well with suitable indexes and query design. In this case, however, users frequently exported the complete set of attributes for each contact. That access pattern clashed with the layout.
+
+### 3. Storage increased by about 50%
+
+Wong reported that the switch to EAV also increased disk usage by about 50% in this case.
+
+Spreading an entity's attributes across rows can increase storage for repeated identifiers, row metadata, and indexes. The exact increase depends on the number, types, and sparsity of the attributes, as well as schema and index design. The 50% figure describes this system.
+
+The redesign had improved object management and made attributes easier to add, yet it introduced new storage and performance costs.
+
+The redesign was already complete. Returning to the original model was not feasible at the time.
+
+The team had to find a solution within the architecture it already had.
+
+## 4. The second approach: move the transformation into PostgreSQL
+
+Faced with the cost of transforming data in application code, the team asked whether the database could do that work at scale.
+
+Relational databases are designed for set operations, query optimization, and data transformations.
+
+Moving the EAV pivot inside PostgreSQL could reduce the overhead of handling many rows in the application.
+
+The team turned to PostgreSQL's `tablefunc` extension.
+
+### 1. Using crosstab() to pivot data in the database
+
+The `tablefunc` extension provides functions such as `crosstab()` that turn rows of an appropriate shape into columns.
+
+For example, the EAV rows:
+
+| email | attribute_name | value |
+| --- | --- | --- |
+| mark@example.com | first_name | Mark |
+| mark@example.com | last_name | Wong |
+| mark@example.com | favorite_database | PostgreSQL |
+
+can be pivoted into:
+
+| email | first_name | last_name | favorite_database |
+| --- | --- | --- | --- |
+| mark@example.com | Mark | Wong | PostgreSQL |
+
+The idea was to run in PostgreSQL the same kind of transformation the Python middleware had previously performed.
+
+In practice, the query needs to handle entity grouping, input ordering, attribute categories, and output column types correctly. When some EAV attributes may be missing, the two-argument form can help:
+
+```sql
+crosstab(source_sql, category_sql)
+```
+
+Here, `source_sql` gets the data to pivot, while `category_sql` identifies the categories and how they map to output columns. The one-argument form fills output columns in input order. The two-argument form fills columns by category and returns `NULL` for missing categories, which prevents values from sliding into the wrong columns.
+
+These functions generally require a result column definition at the point of use. For exports with changing field sets, the application still has to construct the corresponding query.
+
+### 2. Exports improved from hours to minutes
+
+The team ran the tests again with `crosstab()`.
+
+| Customer | Python processing | crosstab() |
+| --- | --- | --- |
+| 1 | DNF | About 22 minutes |
+| 2 | DNF | About 17 minutes |
+| 3 | About 4 hours | About 10 minutes |
+
+The third export fell from about four hours to ten minutes.
+
+The two larger tests that had previously failed to finish completed in about 22 and 17 minutes respectively.
+
+![Export results for three customers with crosstab()](/images/blog/postgresql-eav-data-modeling-performance/figure-4.webp)
+
+This was a substantial improvement for the business at the time.
+
+Large exports still took tens of minutes, well above the original system's times, but the service could once again process exports for its largest customers.
+
+### 3. Crosstab was an intermediate solution
+
+Overall export performance still fell short of the original model. For small exports of only a few hundred rows, the new approach could even add overhead.
+
+EAV still required transformation logic and made mapping between the application and database complicated. The team's ORM could not easily abstract those operations at the time.
+
+The pivot primarily handled the conversion from rows to columns. It did not resolve the performance of other operations, such as imports.
+
+Another bottleneck emerged as the data grew.
+
+Wong reported that in further tests, the team's `crosstab()` approach ran out of memory as a single customer approached five million contacts.
+
+This reflects the resources and execution choices for that workload. The case does not establish a fixed five-million-row limit for PostgreSQL's `crosstab()`.
+
+The team needed a different way to organize the data.
+
+## 5. The third approach: reorganize attributes with hstore
+
+As the limitations of EAV became clearer, the company considered whether it could move the dynamic contact attributes out of the EAV structure, potentially into a non-relational database.
+
+The team stayed with PostgreSQL to evaluate another model.
+
+It chose the `hstore` extension.
+
+### 1. What is hstore?
+
+`hstore` is an extension-provided PostgreSQL data type that stores a collection of key–value pairs in a single field. It can suit workloads with a large number of dynamic or sparse attributes, or semi-structured data.
+
+The values that were previously spread across multiple EAV rows can be represented as:
+
+```text
+"first_name" => "Mark",
+"last_name" => "Wong",
+"favorite_database" => "PostgreSQL"
+```
+
+A single `hstore` field on the entity row can hold multiple attributes for a contact, without a separate EAV row for every value.
+
+For workloads that need to export complete contact details, this layout avoids pivoting across the EAV value rows.
+
+![Contact attributes represented as key–value pairs in hstore](/images/blog/postgresql-eav-data-modeling-performance/figure-5.webp)
+
+### 2. Read attributes directly to simplify exports
+
+Suppose the entity table has an `hstore` column called `attributes`. The application can use the `->` operator to extract individual values:
+
+```sql
+SELECT
+    email,
+    attributes -> 'first_name' AS first_name,
+    attributes -> 'last_name' AS last_name,
+    attributes -> 'favorite_database' AS favorite_database
+FROM entity
+WHERE customer_id = 5432;
+```
+
+This example is adapted from the data structure in the presentation. To run it, install the extension and ensure the schema and attribute keys match the example.
+
+When the specified key is absent, the `->` operator returns SQL `NULL`.
+
+With EAV, the query would have pivoted values spread across rows. With `hstore`, it can extract the requested attributes directly from the field on the entity row.
+
+The export becomes a relatively straightforward query followed by CSV output.
+
+### 3. Results: from four hours to 15 seconds
+
+The team tested export performance again.
+
+For the third customer, the export took about four hours with Python and about ten minutes with `crosstab()`. Moving to `hstore` cut it to about 15 seconds.
+
+The three approaches performed as follows on the same customer dataset:
+
+| Data model and processing approach | Export time |
+| --- | --- |
+| EAV with Python middleware | About 4 hours |
+| EAV with PostgreSQL crosstab() | About 10 minutes |
+| PostgreSQL hstore | About 15 seconds |
+
+![Customer 3 export times: four hours, ten minutes, and 15 seconds](/images/blog/postgresql-eav-data-modeling-performance/figure-6.webp)
+
+The change from four hours to ten minutes to 15 seconds illustrates how much the way the data was organized and processed mattered for this workload.
+
+The approaches differed in where transformations ran and how data was stored. In particular, `hstore` eliminated the need to reconstruct vast numbers of EAV value rows by changing the storage model. The observed performance gain therefore cannot be attributed entirely to the `hstore` lookup operator.
+
+The speaker showed `hstore` results only for the third customer, with no timings for the two larger datasets. These are measurements from a particular historical case, and results may differ at other scales.
+
+### 4. The trade-offs of hstore
+
+`hstore` keys must be non-null text, values are text or SQL `NULL`, and keys are unique within each `hstore` value.
+
+Unlike regular columns, individual keys cannot declare independent native integer, date, or Boolean types directly. The application or database needs additional validation or type conversion.
+
+Likewise, constraints such as foreign keys cannot be declared on arbitrary dynamic attributes in the same manner as on ordinary relational columns. Maintaining referential integrity for those attributes requires a different design.
+
+Support for `hstore` can also vary across database drivers and ORMs. That was another consideration for the team at the time.
+
+These trade-offs make `hstore` suitable for specific dynamic attributes, rather than a universal replacement for relational models.
+
+## 6. Lessons from the redesign
+
+Wong's case shows how a choice of data model can shape application performance, maintenance costs, and the options available for later architectural changes.
+
+### 1. Use EAV with care
+
+Based on this experience, Wong described EAV as an antipattern. He advised avoiding it where possible, especially for workloads that frequently read, write, or export many complete entities.
+
+EAV can make dynamic attributes easier to add, yet it can turn ordinary access into large joins and transformations. Evaluate how the business actually uses the data and what that access will cost as the system grows, alongside the flexibility of the schema.
+
+For a system already using EAV, database-side pivoting, key–value storage, and other data models are options to evaluate.
+
+### 2. Test performance before launch
+
+The original system could export one million contacts for a customer in seconds.
+
+With EAV, the number of value rows grew sharply, and the application-layer transformation could no longer handle large exports within the business's performance needs.
+
+Checking features on a small dataset can miss serious performance problems that only appear at production scale.
+
+Wong stressed that performance testing belongs in the design process. In particular, teams should study how the model behaves as the dataset grows, beyond confirming that it works on a small sample.
+
+For a case like this, test:
+
+- The entity and attribute counts expected in production.
+- Common queries, imports, and bulk exports.
+- How memory, storage, and execution time change with growth.
+- Administrative operations such as backups and schema changes.
+- Performance across datasets of different sizes.
+
+Validate critical operations before putting the model into production, when there is still time to address the results.
+
+### 3. Evaluate the database's capabilities for bulk transformations
+
+Moving the pivot from Python middleware to PostgreSQL's `crosstab()` improved export times substantially in this workload. Whether database-side processing is faster depends on the task. Python can still be appropriate for large data workloads.
+
+Compare the actual cost of database set operations and application-layer processing when you need to group, join, or pivot large datasets.
+
+In suitable cases, performing transformations in the database reduces work and data movement in the application. Measure the database's own resource use as well, so that the bottleneck does not simply move to another layer.
+
+### 4. Choose a model that fits the workload
+
+| Model or approach | Main benefit | Main limitation |
+| --- | --- | --- |
+| Original relational tables | Straightforward reads and contact exports | Maintaining many tables per customer was complicated in this case |
+| EAV | Flexible growth in dynamic attributes | Reading and pivoting entire entities at scale can be expensive |
+| EAV with crosstab() | Pivots data within PostgreSQL | Still processes many value rows and depends on resources and query design |
+| hstore | Stores multiple dynamic attributes in one row | Type and constraint management is less direct than with ordinary columns |
+
+These comparisons describe this case. Suitability depends on the workload.
+
+Wong also noted that PostgreSQL did not yet have native JSON types at the time.
+
+PostgreSQL 9.2 added `json`, and 9.4 introduced `jsonb`.
+
+Both are worth evaluating when designing a similar system today.
+
+Compared with `hstore`, JSONB can represent more types and nested structures and provides operators and index support.
+
+Applications with many dynamic attributes can keep stable, frequently queried fields in relational columns and store more variable, sparse attributes in a field such as JSONB.
+
+Whether JSONB works better than EAV or regular columns depends on the workload. Evaluate field constraints, indexes, update and storage costs, and access patterns as part of that choice.
+
+Wong suggested that JSON might yield improvements similar to `hstore`. The original case did not test that approach, so the possibility is an open question rather than an experimental result.
+
+## Conclusion: growth is the real test of a data model
+
+The team moved from many per-customer child tables to EAV, then tried `crosstab()` and `hstore`.
+
+Each change addressed the most pressing problem at the time.
+
+The first design made single-customer exports fast at the cost of managing numerous database objects.
+
+EAV made it easier to extend attributes but increased processing and storage costs for large contact datasets.
+
+Database-side pivoting with `crosstab()` improved performance but ran into resource constraints at higher volumes.
+
+Finally, `hstore` changed how attributes were stored and reduced export time from roughly four hours to 15 seconds in the tested case.
+
+The case highlights both the pitfalls of EAV and PostgreSQL's flexibility in handling relational and semi-structured data.
+
+Data modeling involves choosing how to organize data for future queries, business growth, and ongoing maintenance, as well as deciding what tables should look like.
+
+A model that works for a small dataset may behave very differently at a million, ten million, or a hundred million rows.
+
+For database developers and architects, understanding real access patterns, running representative performance tests, and leaving room for growth before choosing a model are often more important than redesigning the system after serious performance problems appear.
+
+## Related technical documentation
+
+- [PostgreSQL COPY](https://www.postgresql.org/docs/current/sql-copy.html)
+- [PostgreSQL tablefunc](https://www.postgresql.org/docs/current/tablefunc.html)
+- [PostgreSQL hstore](https://www.postgresql.org/docs/current/hstore.html)
+- [PostgreSQL JSON Types](https://www.postgresql.org/docs/current/datatype-json.html)
