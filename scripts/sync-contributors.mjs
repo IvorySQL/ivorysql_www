@@ -519,9 +519,39 @@ async function main() {
   }
 
   const qualifiedUsers = Array.from(users.values()).filter((u) => u.qualified);
+  const totalIssuesFetched = qualifiedUsers.reduce((sum, u) => sum + u.issues, 0);
   console.log(
-    `\nQualified IvorySQL contributors discovered across org: ${qualifiedUsers.length}`,
+    `\nQualified IvorySQL contributors discovered across org: ${qualifiedUsers.length} (total valid issues: ${totalIssuesFetched})`,
   );
+
+  // Sanity guard: refuse to overwrite snapshot if token lacked `issues: read`
+  // permission (causing all issues across the org to vanish).
+  try {
+    const prevRaw = await readFile(OUTPUT_PATH, "utf8");
+    const prev = JSON.parse(prevRaw);
+    const prevUsers = Object.values(prev.users || {});
+    const prevQualifiedCount = prevUsers.filter((u) => u.qualified).length;
+    const prevIssuesTotal = prevUsers.reduce((sum, u) => sum + (u.issues || 0), 0);
+
+    if (prevIssuesTotal > 0 && totalIssuesFetched === 0) {
+      throw new Error(
+        `Safety guard triggered: 0 valid issues fetched (previous snapshot had ${prevIssuesTotal}). Ensure GITHUB_TOKEN has "issues: read" permission.`,
+      );
+    }
+    if (
+      prevQualifiedCount > 20 &&
+      qualifiedUsers.length < Math.floor(prevQualifiedCount * 0.85)
+    ) {
+      throw new Error(
+        `Safety guard triggered: qualified count dropped sharply from ${prevQualifiedCount} to ${qualifiedUsers.length}. Aborting overwrite.`,
+      );
+    }
+  } catch (error) {
+    if (error.message.startsWith("Safety guard triggered")) {
+      throw error;
+    }
+    // No previous snapshot yet
+  }
 
   if (!SKIP_AVATARS && qualifiedUsers.length > 0) {
     await mkdir(AVATAR_DIR, { recursive: true });
