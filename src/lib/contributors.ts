@@ -172,6 +172,7 @@ const CONTRIBUTOR_ALIASES: Record<string, string> = {
   xinjielyu: "gavinlyu",
   sixiangao: "zuinuan123",
   qiqitianqing: "julycamellia",
+  qqtqdev: "julycamellia",
 };
 
 export type ContributorRole =
@@ -278,7 +279,7 @@ const CONTRIBUTOR_OVERRIDES: Record<string, ContributorOverride> = {
   yinhaiwen: { name: "Yin Haiwen", github: "Haiwen-Yin" },
   sjw1933: { name: "Shi Jiawei", github: "sjw1933" },
   aias00: { github: "Aias00" },
-  julycamellia: { github: "July-Camellia" },
+  julycamellia: { name: "July-Camellia", github: "qqtq-dev" },
   muzzammil242: { github: "Muzzammil242" },
   r0cking666: { github: "R0CKing666" },
   wang1rrr: { github: "Wang1rrr" },
