@@ -20,8 +20,9 @@
  *   GITHUB_TOKEN=$(gh auth token) node scripts/sync-contributors.mjs
  */
 
+import { realpathSync } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -179,7 +180,7 @@ function isValidIssue(issue) {
   return false;
 }
 
-function ensureUser(map, login, avatarUrl) {
+export function ensureUser(map, login, avatarUrl) {
   const key = login.toLowerCase();
   let entry = map.get(key);
   if (!entry) {
@@ -222,21 +223,32 @@ function addHighlight(entry, item) {
   entry.highlights.push(item);
 }
 
-function recordCommit(entry, commit, repo) {
+export function recordFirstSha(entry, sha, isoDate) {
+  const shortSha = typeof sha === "string" ? sha.slice(0, 7) : null;
+  if (!shortSha) return;
+  if (isoDate) {
+    if (
+      !entry.firstCommitDate ||
+      isoDate < entry.firstCommitDate ||
+      (isoDate === entry.firstCommitDate &&
+        (!entry.firstSha || shortSha < entry.firstSha))
+    ) {
+      entry.firstCommitDate = isoDate;
+      entry.firstSha = shortSha;
+    }
+  } else if (!entry.firstSha) {
+    entry.firstSha = shortSha;
+  }
+}
+
+export function recordCommit(entry, commit, repo) {
   const isoDate =
     commit.commit?.author?.date || commit.commit?.committer?.date || null;
   const sha = typeof commit.sha === "string" ? commit.sha.slice(0, 7) : null;
   const message = (commit.commit?.message || "").split("\n")[0].trim();
 
   recordDate(entry, isoDate);
-  if (sha && isoDate) {
-    if (!entry.firstCommitDate || isoDate < entry.firstCommitDate) {
-      entry.firstCommitDate = isoDate;
-      entry.firstSha = sha;
-    }
-  } else if (sha && !entry.firstSha) {
-    entry.firstSha = sha;
-  }
+  recordFirstSha(entry, commit.sha, isoDate);
 
   if (sha && message && commit.html_url) {
     addHighlight(entry, {
@@ -248,6 +260,31 @@ function recordCommit(entry, commit, repo) {
       repo,
     });
   }
+}
+
+export function recordMergedPullRequest(users, pr, repo) {
+  if (!pr?.merged_at) return false;
+  const login = pr?.user?.login;
+  if (!login || isBotLogin(login)) return true;
+  const entry = ensureUser(users, login, pr.user?.avatar_url);
+  entry.qualified = true;
+  entry.reposSeen.add(repo);
+  entry.prs += 1;
+  const isoDate = pr.merged_at || pr.created_at || null;
+  recordDate(entry, isoDate);
+  recordFirstSha(entry, pr.merge_commit_sha, isoDate);
+
+  if (pr.number && pr.title && pr.html_url) {
+    addHighlight(entry, {
+      type: "pr",
+      ref: `#${pr.number}`,
+      title: pr.title.trim(),
+      url: pr.html_url,
+      date: isoDate ? isoDate.slice(0, 10) : "",
+      repo,
+    });
+  }
+  return true;
 }
 
 async function fileExists(path) {
@@ -327,30 +364,8 @@ async function syncRepo(repoInfo, users, limits) {
     );
     let mergedCount = 0;
     for (const pr of pulls) {
-      if (!pr?.merged_at) continue;
-      mergedCount += 1;
-      const login = pr?.user?.login;
-      if (!login || isBotLogin(login)) continue;
-      const entry = ensureUser(users, login, pr.user?.avatar_url);
-      entry.qualified = true;
-      entry.reposSeen.add(repo);
-      entry.prs += 1;
-      const isoDate = pr.merged_at || pr.created_at || null;
-      recordDate(entry, isoDate);
-
-      if (pr.merge_commit_sha && !entry.firstSha) {
-        entry.firstSha = pr.merge_commit_sha.slice(0, 7);
-      }
-
-      if (pr.number && pr.title && pr.html_url) {
-        addHighlight(entry, {
-          type: "pr",
-          ref: `#${pr.number}`,
-          title: pr.title.trim(),
-          url: pr.html_url,
-          date: isoDate ? isoDate.slice(0, 10) : "",
-          repo,
-        });
+      if (recordMergedPullRequest(users, pr, repo)) {
+        mergedCount += 1;
       }
     }
     console.log(`    -> ${mergedCount} merged PRs processed`);
@@ -490,6 +505,56 @@ async function backfillMissingDetails(users) {
   console.log(`  backfilled ${filled}/${candidates.length} contributors`);
 }
 
+export function canonicalizeRepos(repos) {
+  return [...repos].sort((a, b) => a.localeCompare(b));
+}
+
+export function serializeUsers(users) {
+  const serializedUsers = {};
+  const sortedKeys = Array.from(users.keys()).sort();
+  const typeRank = { pr: 0, commit: 1, issue: 2 };
+  for (const key of sortedKeys) {
+    const entry = users.get(key);
+    const highlights = [...entry.highlights]
+      .sort((a, b) => {
+        if (typeRank[a.type] !== typeRank[b.type]) {
+          return typeRank[a.type] - typeRank[b.type];
+        }
+        const dateDiff = (b.date || "").localeCompare(a.date || "");
+        if (dateDiff !== 0) {
+          return dateDiff;
+        }
+        return (a.url || "").localeCompare(b.url || "");
+      })
+      .slice(0, MAX_HIGHLIGHTS_PER_USER);
+
+    serializedUsers[key] = {
+      login: entry.login,
+      avatarUrl: entry.avatarUrl,
+      qualified: entry.qualified,
+      since: entry.since,
+      firstSha: entry.firstSha,
+      commits: entry.commits,
+      prs: entry.prs,
+      issues: entry.issues,
+      years: Array.from(entry.years).sort((a, b) => b - a),
+      highlights,
+    };
+  }
+  return serializedUsers;
+}
+
+export function isSnapshotUnchanged(prev, nextRepos, serializedUsers) {
+  if (!prev || !Array.isArray(prev.repos) || !prev.users) {
+    return false;
+  }
+  return (
+    JSON.stringify(canonicalizeRepos(prev.repos)) ===
+      JSON.stringify(canonicalizeRepos(nextRepos)) &&
+    JSON.stringify(prev.users) === JSON.stringify(serializedUsers)
+  );
+}
+
 async function main() {
   resolvedToken = await loadTokenFromEnvFile();
 
@@ -580,35 +645,8 @@ async function main() {
     console.log(`  cached ${cached}/${qualifiedUsers.length} avatars`);
   }
 
-  const serializedUsers = {};
-  const sortedKeys = Array.from(users.keys()).sort();
-  for (const key of sortedKeys) {
-    const entry = users.get(key);
-    const typeRank = { pr: 0, commit: 1, issue: 2 };
-    const highlights = entry.highlights
-      .sort((a, b) => {
-        if (typeRank[a.type] !== typeRank[b.type]) {
-          return typeRank[a.type] - typeRank[b.type];
-        }
-        return (b.date || "").localeCompare(a.date || "");
-      })
-      .slice(0, MAX_HIGHLIGHTS_PER_USER);
-
-    serializedUsers[key] = {
-      login: entry.login,
-      avatarUrl: entry.avatarUrl,
-      qualified: entry.qualified,
-      since: entry.since,
-      firstSha: entry.firstSha,
-      commits: entry.commits,
-      prs: entry.prs,
-      issues: entry.issues,
-      years: Array.from(entry.years).sort((a, b) => b - a),
-      highlights,
-    };
-  }
-
-  const nextRepos = repos.map((r) => r.fullName);
+  const serializedUsers = serializeUsers(users);
+  const nextRepos = canonicalizeRepos(repos.map((r) => r.fullName));
 
   // Preserve fetchedAt when repos and users are unchanged so scheduled CI runs
   // stay clean and only commit/open a PR when contributor data actually changes.
@@ -617,10 +655,7 @@ async function main() {
   try {
     const prevRaw = await readFile(OUTPUT_PATH, "utf8");
     const prev = JSON.parse(prevRaw);
-    if (
-      JSON.stringify(prev.repos) === JSON.stringify(nextRepos) &&
-      JSON.stringify(prev.users) === JSON.stringify(serializedUsers)
-    ) {
+    if (isSnapshotUnchanged(prev, nextRepos, serializedUsers)) {
       unchanged = true;
       existingFetchedAt = prev.fetchedAt || null;
     }
@@ -647,7 +682,21 @@ async function main() {
   );
 }
 
-main().catch((error) => {
-  console.error(`\nFailed to sync contributors: ${error.message}`);
-  process.exit(1);
-});
+function isDirectExecution() {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      realpathSync(process.argv[1]) ===
+      realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+}
+
+if (isDirectExecution()) {
+  main().catch((error) => {
+    console.error(`\nFailed to sync contributors: ${error.message}`);
+    process.exit(1);
+  });
+}
