@@ -13,6 +13,7 @@ const CONTRIBUTORS_BY_YEAR: Record<number, string[]> = {
     "btlqql",
     "cedric-villemain",
     "coo-moon",
+    "Cui-Peng",
     "db-nikhil",
     "digoal",
     "elephone-184",
@@ -29,6 +30,7 @@ const CONTRIBUTORS_BY_YEAR: Record<number, string[]> = {
     "jiangdaoli11",
     "jiaoshuntian",
     "July-Camellia",
+    "Lai-Zhiming",
     "leiyanliang",
     "liangxiangyu",
     "liketoochao",
@@ -73,6 +75,7 @@ const CONTRIBUTORS_BY_YEAR: Record<number, string[]> = {
     "xiaoyu509",
     "xinjie-lyu",
     "xuhuicai",
+    "Xu-Fugui",
     "Yang-Yu",
     "yasir-hussain-shah",
     "yes7rose",
@@ -287,6 +290,10 @@ const CONTRIBUTOR_OVERRIDES: Record<string, ContributorOverride> = {
   wublabdubdub: { name: "Zhang Chen", github: "wublabdubdub" },
   wuliang: { name: "Wu Liang", github: null },
   yangyu: { name: "Yang Yu", github: null },
+  cuipeng: { name: "Cui Peng", github: null },
+  laizhiming: { name: "Lai Zhiming", github: null },
+  muzimu217: { name: "Li Cheng", github: "muzimu217" },
+  xufugui: { name: "Xu Fugui", github: null },
 };
 
 function normalizeContributorId(value: string): string {
