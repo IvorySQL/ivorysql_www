@@ -171,6 +171,7 @@ const CONTRIBUTOR_ALIASES: Record<string, string> = {
   beifu: "elodiefb",
   xinjielyu: "gavinlyu",
   sixiangao: "zuinuan123",
+  qiqitianqing: "julycamellia",
 };
 
 export type ContributorRole =
@@ -272,7 +273,6 @@ const CONTRIBUTOR_OVERRIDES: Record<string, ContributorOverride> = {
   amberwww1: { github: "Amberwww1" },
   shlei6067: { name: "Shang Lei", github: "shlei6067" },
   liuhuayang: { name: "Liu Huayang", github: null },
-  qiqitianqing: { name: "qiqitianqing", github: null },
   shanjia: { name: "Shan Jia", github: null },
   tangcheng: { name: "Tang Cheng", github: null },
   yinhaiwen: { name: "Yin Haiwen", github: "Haiwen-Yin" },
@@ -292,7 +292,6 @@ const CONTRIBUTOR_OVERRIDES: Record<string, ContributorOverride> = {
   yangyu: { name: "Yang Yu", github: null },
   cuipeng: { name: "Cui Peng", github: null },
   laizhiming: { name: "Lai Zhiming", github: null },
-  muzimu217: { name: "Li Cheng", github: "muzimu217" },
   xufugui: { name: "Xu Fugui", github: null },
 };
 
