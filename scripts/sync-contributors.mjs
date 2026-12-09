@@ -503,7 +503,7 @@ async function main() {
   }
 
   const limits = resolvedToken
-    ? { commitPages: 8, prPages: 25, issuePages: 20 }
+    ? { commitPages: 20, prPages: 100, issuePages: 100 }
     : { commitPages: 1, prPages: 2, issuePages: 1 };
 
   const repos = await discoverOrgRepos();
