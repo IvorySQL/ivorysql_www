@@ -327,6 +327,10 @@ export function ContributorsClient({
         !deferredQuery ||
         item.name.toLowerCase().includes(deferredQuery) ||
         (item.github && item.github.toLowerCase().includes(deferredQuery)) ||
+        (item.searchAliases &&
+          item.searchAliases.some((alias) =>
+            alias.toLowerCase().includes(deferredQuery),
+          )) ||
         serialStr.includes(deferredQuery) ||
         item.role.toLowerCase().includes(deferredQuery);
       return matchesYear && matchesRole && matchesQuery;

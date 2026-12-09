@@ -13,6 +13,7 @@ const CONTRIBUTORS_BY_YEAR: Record<number, string[]> = {
     "btlqql",
     "cedric-villemain",
     "coo-moon",
+    "Cui-Peng",
     "db-nikhil",
     "digoal",
     "elephone-184",
@@ -29,6 +30,7 @@ const CONTRIBUTORS_BY_YEAR: Record<number, string[]> = {
     "jiangdaoli11",
     "jiaoshuntian",
     "July-Camellia",
+    "Lai-Zhiming",
     "leiyanliang",
     "liangxiangyu",
     "liketoochao",
@@ -73,6 +75,7 @@ const CONTRIBUTORS_BY_YEAR: Record<number, string[]> = {
     "xiaoyu509",
     "xinjie-lyu",
     "xuhuicai",
+    "Xu-Fugui",
     "Yang-Yu",
     "yasir-hussain-shah",
     "yes7rose",
@@ -168,6 +171,8 @@ const CONTRIBUTOR_ALIASES: Record<string, string> = {
   beifu: "elodiefb",
   xinjielyu: "gavinlyu",
   sixiangao: "zuinuan123",
+  qiqitianqing: "julycamellia",
+  qqtqdev: "julycamellia",
 };
 
 export type ContributorRole =
@@ -177,7 +182,7 @@ export type ContributorRole =
   | "Contributor";
 
 export type ContributorHighlight = {
-  type: "pr" | "commit" | "issue";
+  type: "pr" | "commit" | "issue" | "blog";
   ref: string;
   title: string;
   url: string;
@@ -213,6 +218,8 @@ type ContributorOverride = {
   avatarMode?: string | null;
   role?: ContributorRole;
   title?: string;
+  searchAliases?: string[];
+  extraHighlights?: ContributorHighlight[];
 };
 
 const CONTRIBUTOR_OVERRIDES: Record<string, ContributorOverride> = {
@@ -269,13 +276,40 @@ const CONTRIBUTOR_OVERRIDES: Record<string, ContributorOverride> = {
   amberwww1: { github: "Amberwww1" },
   shlei6067: { name: "Shang Lei", github: "shlei6067" },
   liuhuayang: { name: "Liu Huayang", github: null },
-  qiqitianqing: { name: "qiqitianqing", github: null },
   shanjia: { name: "Shan Jia", github: null },
   tangcheng: { name: "Tang Cheng", github: null },
   yinhaiwen: { name: "Yin Haiwen", github: "Haiwen-Yin" },
   sjw1933: { name: "Shi Jiawei", github: "sjw1933" },
   aias00: { github: "Aias00" },
-  julycamellia: { github: "July-Camellia" },
+  julycamellia: {
+    name: "qqtq-dev",
+    github: "qqtq-dev",
+    searchAliases: ["qiqitianqing", "July-Camellia", "柒柒天晴", "qqtq"],
+    extraHighlights: [
+      {
+        type: "blog",
+        ref: "BLOG",
+        title:
+          "PL/iSQL 迁移的第二道坎：嵌套子函数、%TYPE、%ROWTYPE 与 OUT 参数实测",
+        url: "https://www.ivorysql.org/zh/blog/plisql-nested-functions-types-out-parameters",
+        date: "2026-10-29",
+      },
+      {
+        type: "blog",
+        ref: "BLOG",
+        title: "VACUUM FULL 之后 ROWID 就废了？IvorySQL 兼容性实测",
+        url: "https://www.ivorysql.org/zh/blog/ivorysql-rowid-vacuum-full",
+        date: "2026-10-08",
+      },
+      {
+        type: "blog",
+        ref: "BLOG",
+        title: "空字符串到底是不是 NULL？IvorySQL 兼容性实测",
+        url: "https://www.ivorysql.org/zh/blog/ivorysql-empty-string-null",
+        date: "2026-09-24",
+      },
+    ],
+  },
   muzzammil242: { github: "Muzzammil242" },
   r0cking666: { github: "R0CKing666" },
   wang1rrr: { github: "Wang1rrr" },
@@ -287,6 +321,9 @@ const CONTRIBUTOR_OVERRIDES: Record<string, ContributorOverride> = {
   wublabdubdub: { name: "Zhang Chen", github: "wublabdubdub" },
   wuliang: { name: "Wu Liang", github: null },
   yangyu: { name: "Yang Yu", github: null },
+  cuipeng: { name: "Cui Peng", github: null },
+  laizhiming: { name: "Lai Zhiming", github: null },
+  xufugui: { name: "Xu Fugui", github: null },
 };
 
 function normalizeContributorId(value: string): string {
@@ -339,6 +376,7 @@ export type Contributor = {
   avatarMode: string | null;
   role: ContributorRole;
   title: string | null;
+  searchAliases?: string[];
   years: number[];
   latestYear: number;
   earliestYear: number;
@@ -481,7 +519,11 @@ const rawContributors = Array.from(contributorMap.values()).map((item) => {
   const commits = activity?.commits ?? 0;
   const prs = activity?.prs ?? 0;
   const issues = activity?.issues ?? 0;
-  const total = commits + prs + issues;
+  const extraHighlights = override.extraHighlights ?? [];
+  const mergedHighlights = [...(activity?.highlights ?? []), ...extraHighlights].sort(
+    (a, b) => (b.date || "").localeCompare(a.date || ""),
+  );
+  const total = commits + prs + issues + extraHighlights.length;
   const role = resolveRole(override.role);
   const since = activity?.since || String(earliestYear);
   const firstSha = activity?.firstSha || null;
@@ -496,6 +538,7 @@ const rawContributors = Array.from(contributorMap.values()).map((item) => {
     avatarMode: override.avatarMode || null,
     role,
     title: override.title || null,
+    searchAliases: override.searchAliases,
     years,
     latestYear: years[0],
     earliestYear,
@@ -508,7 +551,7 @@ const rawContributors = Array.from(contributorMap.values()).map((item) => {
       issues,
       total,
     },
-    highlights: activity?.highlights ?? [],
+    highlights: mergedHighlights,
   };
 });
 
@@ -561,6 +604,7 @@ export const contributors: Contributor[] = rawContributors
     avatarMode: item.avatarMode,
     role: item.role,
     title: item.title,
+    searchAliases: item.searchAliases,
     years: item.years,
     latestYear: item.latestYear,
     earliestYear: item.earliestYear,
