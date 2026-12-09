@@ -1,0 +1,443 @@
+---
+slug: "ivorysql-dual-port-architecture"
+title: "一个实例，两个端口：深入理解 IvorySQL 双端口架构"
+date: "2026-12-07"
+author: "吴亮"
+category: "IvorySQL"
+image: "/images/blog/covers/ivorysql-dual-port-architecture.webp"
+tags: ["IvorySQL", "Oracle Compatibility", "Dual-Port Architecture"]
+description: "实测 IvorySQL 如何在同一个实例中通过 5432 和 1521 提供两种默认连接模式，以及共享数据和跨模式调用的边界。"
+---
+
+在评估 IvorySQL 的 Oracle 兼容能力时，有一个设计很容易引起关注：同一个数据库实例可以同时监听 5432 和 1521 两个端口，分别提供 PostgreSQL 模式和 Oracle 兼容模式的默认连接入口。
+
+这是否意味着 IvorySQL 内部运行着两套数据库？两个端口访问的是同一份数据吗？在一个端口创建的表和函数，能否通过另一个端口访问？现有的 PostgreSQL 工具又该连接哪个端口？
+
+为了回答这些问题，本文从端口监听、解析器选择、SQL 兼容性、数据共享及函数调用等方面展开实测，进一步理解 IvorySQL 双端口架构的运行机制及其在 Oracle 数据库迁移中的价值。
+
+> **实验环境说明：** 本文原始实验基于 IvorySQL 5.6（PostgreSQL 18.6），使用支持 Oracle 兼容模式的实例，监听端口采用默认配置 5432 和 1521。文中运行结果均来自原始实验记录，部分输出有所节选；涉及其他版本的能力变化将单独说明。
+
+## 一、一个实例，两个监听端口
+
+首先需要区分数据库集群的初始化模式与连接会话的兼容模式。
+
+IvorySQL 在初始化数据目录时，可以通过 `initdb` 的 `-m` 参数选择模式：
+
+- `initdb -m oracle`：以 Oracle 兼容模式初始化，也是默认的初始化方式，支持双端口架构。
+- `initdb -m pg`：以 PostgreSQL 模式初始化，仅提供 PostgreSQL 监听入口，不启用 Oracle 兼容能力。
+
+在本文的实验环境中，从操作系统层面查看端口监听情况，可以看到如下记录：
+
+```text
+LISTEN     0      200    127.0.0.1:1521   users:(("postgres",pid=3563,fd=9))
+LISTEN     0      200    127.0.0.1:5432   users:(("postgres",pid=3563,fd=7))
+```
+
+两个端口对应的进程 ID 都是 `3563`，而文件描述符分别为 `9` 和 `7`。这说明两个监听套接字由同一个 PostgreSQL 主服务进程（postmaster）管理，并不是分别启动了两个数据库实例。客户端连接建立后，仍由数据库的后端进程处理各自的会话请求。
+
+从配置层面来看，两个监听端口分别由不同的 GUC（Grand Unified Configuration）参数控制：
+
+```sql
+SHOW port;
+SHOW ivorysql.port;
+```
+
+查询结果如下：
+
+```text
+ port
+------
+ 5432
+(1 row)
+
+ ivorysql.port
+---------------
+ 1521
+(1 row)
+```
+
+其中，`port` 是 PostgreSQL 原生的监听端口参数，`ivorysql.port` 是 IvorySQL 为 Oracle 兼容连接入口增加的参数。这两个参数属于实例级监听配置，在本次实验的两个连接中查询结果一致。
+
+5432 和 1521 都是默认值，可以根据实际部署需求进行调整。
+
+## 二、双端口背后的双解析器机制
+
+端口只是连接入口，真正影响 SQL 解析及兼容行为的是会话参数 `ivorysql.compatible_mode`。
+
+分别通过两个默认端口建立连接，执行：
+
+```sql
+SHOW ivorysql.compatible_mode;
+```
+
+通过 5432 端口连接时，查询结果为：
+
+```text
+ ivorysql.compatible_mode
+--------------------------
+ pg
+(1 row)
+```
+
+通过 1521 端口连接时，查询结果为：
+
+```text
+ ivorysql.compatible_mode
+--------------------------
+ oracle
+(1 row)
+```
+
+在原始实验中，使用 IvorySQL 提供的 `psql` 客户端执行 `\parser` 元命令，也分别得到了 `PG parser.` 和 `Oracle parser.` 的提示。这与两个端口的默认模式相对应。需要注意，`psql` 客户端的解析状态与服务端的兼容模式是不同层面的机制，手动切换模式时应关注两者是否一致。
+
+IvorySQL 的双解析器设计是在保留 PostgreSQL 解析器的基础上，引入独立的 Oracle 兼容解析器，以尽量减少两种 SQL 方言之间的语法冲突。服务端根据会话兼容模式选择相应的 SQL 解析路径，后续仍使用共享的数据库内核和查询处理框架。
+
+不过，连接端口与兼容模式并非不可改变的绑定关系。在支持 Oracle 兼容能力的实例中，通过 5432 端口建立连接后，也可以按照官方文档在当前会话中执行：
+
+```sql
+SET ivorysql.compatible_mode = oracle;
+```
+
+该命令用于切换服务端当前会话的兼容模式。若使用 `psql` 执行 Oracle 风格匿名块等语句，还需要确保客户端的语句切分方式与服务端模式一致。
+
+这里需要注意，切换会话模式并不等于改变数据目录的初始化模式，也不会改变实例的监听端口。
+
+从逻辑上看，双端口架构可以概括为：
+
+```text
+  PostgreSQL 风格应用         Oracle 风格 SQL 应用
+           │                          │
+      PostgreSQL 协议            PostgreSQL 协议
+           │                          │
+       5432 端口                  1521 端口
+           │                          │
+      默认 PG 模式             默认 Oracle 兼容模式
+           │                          │
+       PG Parser                 Oracle Parser
+           │                          │
+           └───────────┬──────────────┘
+                       │
+              共享查询处理框架
+                重写、优化、执行
+                       │
+            共享事务、WAL、锁与存储
+                       │
+              数据库及系统目录
+```
+
+*IvorySQL 双端口与双解析器架构示意（默认连接路径，非源码模块图）。*
+
+两个端口共享数据库内核中的存储、事务、WAL 和锁管理等机制，其差异主要体现在默认兼容模式，以及由此产生的 SQL 解析、数据类型、内置函数、过程语言和部分执行语义上。
+
+## 三、Oracle 兼容模式：两种 SQL 方言如何共存？
+
+### 1. Oracle 风格的 SQL 语法
+
+首先通过默认的 1521 端口连接，在 Oracle 兼容模式下测试 Oracle 风格的建表、数据类型、默认值和内置函数。
+
+```sql
+CREATE TABLE emp (
+    id NUMBER(10),
+    name VARCHAR2(50),
+    hire_date DATE DEFAULT SYSDATE
+);
+
+INSERT INTO emp(id, name) VALUES (1, 'alice');
+
+SELECT * FROM emp;
+
+SELECT NVL(NULL, 'fallback') AS nvl_test FROM DUAL;
+```
+
+原始实验的部分查询结果如下（建表及插入操作成功）：
+
+```text
+ id | name  | hire_date
+----+-------+------------
+  1 | alice | 2026-11-18
+(1 row)
+
+ nvl_test
+----------
+ fallback
+(1 row)
+```
+
+可以看到，`NUMBER`、`VARCHAR2`、`SYSDATE`、`NVL` 和 `DUAL` 等常见 Oracle 兼容能力在本次实验中均得到了验证。`hire_date` 的具体值取决于实验执行时的日期和会话显示设置。
+
+### 2. Oracle 风格匿名块与 PL/iSQL
+
+除了 SQL 语法，IvorySQL 还通过 PL/iSQL 提供对 Oracle PL/SQL 的兼容能力。
+
+原始实验在执行包含输出包调用的 Oracle 风格匿名块时遇到报错，其中错误上下文包含以下信息：
+
+```sql
+DECLARE
+  v_cnt NUMBER;
+BEGIN
+  SELECT count(*) INTO v_cnt FROM emp;
+  DBMS_OUTPUT.PUT_LINE('emp rows: ' || v_cnt);
+  INSERT INTO emp(id, name) VALUES (v_cnt + 10, 'from-block');
+END;
+/
+```
+```text
+CONTEXT:  PL/iSQL function inline_code_block line 5 at CALL
+```
+
+这表明该匿名块已进入 PL/iSQL 的执行路径，但仅凭这段错误上下文，无法完整判断失败原因。原始实验随后采用 `RAISE NOTICE` 替代输出包调用，代码如下：
+
+```sql
+DECLARE
+    v_cnt NUMBER;
+BEGIN
+    SELECT count(*) INTO v_cnt FROM sales;
+    RAISE NOTICE 'sales rows: %', v_cnt;
+END;
+/
+```
+
+这里的 `sales` 表需要事先存在。原始记录未提供该表的定义及修改后匿名块的完整执行结果，因此此处仅展示调整方式，不将其作为匿名块成功执行的完整验证。
+
+值得关注的是，IvorySQL 6.0 已新增 `DBMS_OUTPUT` 内置包支持，进一步增强了 Oracle 风格过程代码的兼容能力。使用新版本时，可以参考对应版本的官方文档测试相关输出操作。
+
+### 3. PostgreSQL 原生语法是否仍然可用？
+
+继续在 1521 端口的默认 Oracle 兼容模式下测试几种常见的 PostgreSQL SQL 写法：
+
+```sql
+SELECT id::text FROM emp LIMIT 1;
+
+SELECT * FROM emp LIMIT 1;
+
+INSERT INTO emp(id, name)
+VALUES (2, 'bob') ON CONFLICT DO NOTHING;
+
+INSERT INTO emp(id, name)
+VALUES (3, 'carol') RETURNING id;
+```
+
+原始实验记录显示，上述语句均未报错。部分输出如下：
+
+```text
+ id
+----
+ 1
+(1 row)
+
+INSERT 0 1
+
+ id
+----
+ 3
+(1 row)
+
+INSERT 0 1
+```
+
+这说明 Oracle 兼容模式不仅能够处理多种 Oracle 风格的 SQL 语法，也保留了本次测试涉及的 PostgreSQL 写法，包括 `::` 类型转换、`LIMIT`、`ON CONFLICT` 和 `RETURNING`。
+
+需要说明的是，此处的 `ON CONFLICT DO NOTHING` 仅验证语句能够执行，并未验证发生唯一约束冲突时的行为；当前示例表也未定义唯一约束。
+
+这些测试不能推导出 Oracle 兼容模式完整覆盖所有 PostgreSQL 语法。部分语法、扩展和执行语义仍可能存在模式差异，实际应用需要结合具体业务场景进行验证。
+
+## 四、同一份数据，两个端口共享访问
+
+双端口架构最值得关注的一点，是两个连接入口并没有把数据分隔在两套数据库中。
+
+在 1521 端口的默认 Oracle 兼容模式下创建表并插入数据：
+
+```sql
+CREATE TABLE shared_t (
+    id NUMBER,
+    note VARCHAR2(30)
+);
+
+INSERT INTO shared_t VALUES (1, 'created-on-1521');
+```
+
+随后，通过 5432 端口连接同一个实例中的同一个数据库，在默认 PostgreSQL 模式下查询该表：
+
+```sql
+SELECT * FROM shared_t;
+```
+
+查询结果如下：
+
+```text
+ id |      note
+----+-----------------
+  1 | created-on-1521
+(1 row)
+```
+
+通过 Oracle 兼容模式创建的表及插入的数据，可以被 PostgreSQL 模式下的会话读取。
+
+这一实验验证了从 Oracle 兼容模式写入、在 PostgreSQL 模式读取的数据可见性。由于两种模式共享底层数据库，数据访问仍然遵循正常的数据库权限、Schema 解析、事务隔离和可见性规则。反向写入及更多数据类型的跨模式操作，则需要结合具体 SQL 进一步测试。
+
+从架构层面看，双端口并不需要为两种兼容模式分别维护存储或建立跨库数据同步机制，物理备份与恢复也不需要因为两个监听端口而分别管理两套数据库实例。
+
+## 五、PostgreSQL 模式下，Oracle 兼容对象是否仍然存在？
+
+接下来，在 5432 端口的默认 PostgreSQL 模式下，尝试直接使用 Oracle 风格的数据类型及函数：
+
+```sql
+CREATE TABLE ora_style (id NUMBER(10), name VARCHAR2(50));
+
+SELECT SYSDATE FROM DUAL;
+
+SELECT NVL(NULL, 'fallback') AS nvl_test;
+```
+
+原始实验记录显示，三条语句分别返回如下错误（节选）：
+
+```text
+ERROR:  type "number" does not exist
+
+ERROR:  relation "dual" does not exist
+
+ERROR:  function nvl(unknown, unknown) does not exist
+```
+
+这些错误并不意味着 Oracle 兼容对象在同一个实例中消失了。它们说明在本次默认 PostgreSQL 模式及名称解析环境下，这些不带 Schema 限定的 Oracle 风格写法未能成功解析或找到对应对象。
+
+继续在 5432 端口的会话中，使用 `\d public.shared_t` 查看上一节创建的表，部分结果如下：
+
+```text
+                     Table "public.shared_t"
+ Column |          Type          | Collation | Nullable | Default
+--------+------------------------+-----------+----------+---------
+ id     | sys.number             |           |          |
+ note   | sys.oravarcharbyte(30) |           |          |
+```
+
+可以看到，Oracle 兼容模式下声明的 `NUMBER` 和 `VARCHAR2`，在本次实验中分别对应 `sys.number` 和 `sys.oravarcharbyte` 类型。这些兼容数据类型作为数据库对象存在于系统目录中，并未因会话使用不同的解析器而消失。
+
+进一步尝试在 PostgreSQL 模式下使用完整的 Schema 限定名称创建表：
+
+```sql
+CREATE TABLE ora_via_sys (
+    id sys.number(10),
+    name sys.oravarcharbyte(50)
+);
+```
+
+原始实验成功创建了该表，查看表结构时可见：
+
+```text
+                     Table "public.ora_via_sys"
+ Column |          Type          | Collation | Nullable | Default
+--------+------------------------+-----------+----------+---------
+ id     | sys.number(10,0)       |           |          |
+ name   | sys.oravarcharbyte(50) |           |          |
+```
+
+这一结果说明，在当前实验环境中，部分 Oracle 兼容类型可以通过明确的 Schema 限定名称在 PostgreSQL 模式下使用。但这并不意味着所有 Oracle 兼容语法或对象都可以通过添加 Schema 前缀获得相同的行为。
+
+此外，原始实验在系统目录中查询到 `sys` Schema 下的 `sysdate` 以及 `pg_catalog` 下的 `decode`，但未查询到名为 `nvl` 的普通函数。这提示 NVL 的处理方式可能不同于普通 SQL 函数。其具体解析、类型处理和执行机制，还需要结合对应版本的源码进一步确认。
+
+因此，判断某项 Oracle 兼容能力能否在 PostgreSQL 模式下使用，需要区分数据库对象是否存在、名称是否能够解析，以及当前模式是否支持相应的语法和执行行为。
+
+## 六、跨模式调用函数：PL/iSQL 与 PL/pgSQL 的兼容边界
+
+表和数据能够共享，并不意味着所有存储过程和函数也能在两种模式下无条件调用。
+
+原始实验预先创建了两个测试函数：使用 PL/iSQL 实现的 `hello_ora` 和使用 PL/pgSQL 实现的 `hello_pg`。以下保留原始调用记录；函数定义未在原始材料中提供，因此这部分不是完整的可复现实验脚本。
+
+首先，在通过 5432 端口连接的默认 PostgreSQL 模式下，调用 PL/iSQL 函数：
+
+```sql
+SELECT hello_ora('caller-on-5432');
+```
+
+数据库返回错误：
+
+```text
+ERROR:  when ivorysql.compatible_mode is pg, can't execute a plisql procedural-language function
+```
+
+报错明确指出，当 `ivorysql.compatible_mode` 为 `pg` 时，该 PL/iSQL 函数不能直接执行。
+
+反过来，在通过 1521 端口连接的默认 Oracle 兼容模式下，调用此前创建的 PL/pgSQL 函数：
+
+```sql
+SELECT hello_pg('caller-on-1521');
+```
+
+原始实验成功返回以下结果：
+
+```text
+                 hello_pg
+------------------------------------------
+ hi, caller-on-1521 (compiled by plpgsql)
+(1 row)
+```
+
+这两组实验揭示了过程语言的跨模式调用存在一定的兼容边界：本次测试中的 PL/pgSQL 函数可以在 Oracle 兼容模式下调用，而 PL/iSQL 函数的常规调用受到当前会话模式的限制。
+
+需要强调的是，这里的限制与会话的兼容模式有关，而不能简单归结为 5432 或 1521 端口本身。在支持 Oracle 兼容能力的实例中，也可以尝试通过 5432 建立连接，再切换会话模式后调用该函数：
+
+```sql
+SET ivorysql.compatible_mode = oracle;
+SELECT hello_ora('caller-on-5432');
+```
+
+以上是根据官方模式切换机制给出的补充验证方法，并非原始实验中已执行的记录。具体函数能否正常运行，还需结合函数定义、依赖对象和会话设置验证。
+
+## 七、双端口架构的设计价值
+
+结合以上实验与官方架构设计，可以将两种默认连接模式的主要特点归纳如下：
+
+| 对比项 | PostgreSQL 模式 | Oracle 兼容模式 |
+| --- | --- | --- |
+| 默认连接端口 | 5432 | 1521 |
+| 服务端 SQL 解析器 | PG Parser | Oracle Parser |
+| PostgreSQL 原生 SQL | 支持 | 支持多种，存在模式差异 |
+| Oracle 兼容 SQL | 默认不启用 Oracle 兼容解析能力 | 支持多种 Oracle 风格语法 |
+| PL/pgSQL | 支持 | 本文示例调用成功，具体函数需验证 |
+| PL/iSQL | 常规直接调用受限 | 支持，具体兼容性需验证 |
+| 数据访问 | 共享同一实例中的数据库对象及数据 | 共享同一实例中的数据库对象及数据 |
+| 数据库通信协议 | PostgreSQL 协议 | PostgreSQL 协议 |
+
+*注：以上对照以支持 Oracle 兼容能力的实例及默认会话模式为前提。*
+
+### 1. 为两种 SQL 方言提供不同的默认入口
+
+5432 是 PostgreSQL 的默认监听端口，1521 则是 Oracle 数据库常用的默认监听端口。IvorySQL 采用这两个默认端口，可以帮助用户直观地区分 PostgreSQL 模式与 Oracle 兼容模式的连接入口。
+
+不过，端口号相同不代表通信协议相同。IvorySQL 的这两个监听入口使用的都是 PostgreSQL 前后端通信协议。Oracle 原生客户端、Oracle JDBC Thin 驱动及 TNS 连接方式不能仅通过修改 IP 或端口就直接接入。实际迁移需要选择适配 IvorySQL 的驱动，并验证连接方式及应用接口。
+
+### 2. 降低渐进式迁移的复杂度
+
+Oracle 数据库迁移通常需要分阶段完成，不同业务模块对 Oracle 语法、数据类型和过程语言的依赖程度也各不相同。
+
+双端口架构使已经完成 PostgreSQL 化改造的业务模块，可以优先使用 PostgreSQL 模式；仍然依赖受支持的 Oracle 兼容特性的模块，则可以使用 Oracle 兼容模式。
+
+当这些模块访问的是同一个数据库时，无需仅为了支持两种 SQL 方言而额外部署两套数据库或建立跨库同步机制。这为分阶段迁移、应用改造和兼容性验证提供了更加灵活的技术路径。
+
+当然，切换连接端口或会话模式并不等于完成应用迁移，也不等于实现业务或数据回滚。实际迁移仍需充分验证 SQL 兼容性、驱动接口、数据类型、过程语言及事务行为，并制定相应的切换与回滚方案。
+
+### 3. 保留 PostgreSQL 生态的使用基础
+
+IvorySQL 基于 PostgreSQL 构建，默认的 5432 端口为现有 PostgreSQL 风格的应用与运维工具提供了自然的连接入口。数据库驱动、备份工具、监控采集工具及扩展生态可以在这一基础上进行适配和验证。
+
+具体工具或扩展能否直接使用，仍取决于其版本、依赖关系、权限配置及兼容模式等因素。对于 `pg_basebackup`、`pg_stat_statements`、Prometheus Exporter 等工具和组件，本文未进行专项验证，实际部署时应参考官方支持列表并开展对应测试。
+
+## 总结
+
+IvorySQL 的双端口架构并不是将两套数据库拼接在一起，而是在共享数据库内核的基础上，为 PostgreSQL 模式与 Oracle 兼容模式提供不同的默认连接入口，并通过双解析器及相关兼容机制处理两种 SQL 方言。
+
+本次实验验证了两个监听端口由同一个主服务进程管理、默认会话模式存在差异、部分 PostgreSQL 语法能够在 Oracle 兼容模式下执行，以及 Oracle 兼容对象和数据可以在不同模式的会话中访问。同时，过程语言调用等实验也体现了不同模式之间的兼容边界。
+
+这套架构的核心价值，在于尽量保留 PostgreSQL 内核与生态基础，同时为 Oracle 兼容提供独立的处理路径，让两种 SQL 方言能够在同一个数据库实例中共存，为 Oracle 数据库迁移与渐进式应用改造提供更多选择。
+
+## 参考资料
+
+- [IvorySQL 5.6 Release Notes](https://docs.ivorysql.org/en/ivorysql-doc/v5.6/1)
+- [IvorySQL 5.6 双模式设计](https://docs.ivorysql.org/en/ivorysql-doc/v5.6/7.4)
+- [IvorySQL 架构设计](https://docs.ivorysql.org/en/ivorysql-doc/v5.3/7.1.html)
+- [IvorySQL 双解析器框架](https://docs.ivorysql.org/en/ivorysql-doc/v5.1/6.1.1.html)
+- [IvorySQL 6.0 快速入门](https://docs.ivorysql.org/en/ivorysql-doc/v6.0/getting-started/quick_start)
+- [IvorySQL 6.0 版本发布公告](https://ivorysql.org/news/ivorysql-v6-0-released)
+- [IvorySQL 社区邮件列表：Oracle 客户端连接问题](https://lists.ivorysql.org/hyperkitty/list/hackers%40ivorysql.org/thread/BCLSOLK5O3WRFTVEMVKV2OV2KQQHREXN/)
+- [Oracle 迁到 IvorySQL，到底能少改多少代码？我实测了一遍](https://ivorysql.org/zh/blog/oracle-to-ivorysql-code-reduction)

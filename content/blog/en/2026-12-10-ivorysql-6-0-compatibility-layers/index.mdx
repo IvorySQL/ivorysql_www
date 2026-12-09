@@ -1,0 +1,335 @@
+---
+slug: "ivorysql-6-0-compatibility-layers"
+title: "IvorySQL 6.0’s “100% Compatibility”: Which Layer Does It Cover?"
+date: "2026-12-10"
+author: "尚雷"
+category: "IvorySQL"
+image: "/images/blog/covers/ivorysql-6-0-compatibility-layers.webp"
+tags: ["IvorySQL 6.0", "PostgreSQL 19", "Oracle Compatibility", "Query Planning"]
+description: "Side-by-side tests of native PostgreSQL 19 and both IvorySQL 6.0 modes compare syntax, execution plans, extensions, and data access."
+---
+
+**A side-by-side test of native PostgreSQL 19 and IvorySQL 6.0 in PostgreSQL and Oracle modes**
+
+> **Overview.** The release announcement says IvorySQL 6.0 upgrades its core to PostgreSQL 19 and is “100% compatible with native PostgreSQL.” Few articles republishing the announcement have tested that claim. I ran three test configurations on the same host and used execution plans, extension inventories, and `pg_plan_advice` to examine the dual-parser architecture at three layers: syntax is routed separately, planning is shared, and the same data is accessible from both modes. This article distinguishes direct observations from inferences based on the tests.
+
+---
+
+## 1. The claim in the release announcement worth testing
+
+IvorySQL 6.0 was released on December 4, 2026. The announcement lists three major changes: an upgrade to PostgreSQL 19, 48 new Oracle-compatible capabilities, and a real-time query analytics engine.
+
+Articles that republished the announcement largely reproduced that list. One question is worth asking.
+
+**What does “100% compatible with native PostgreSQL through a dual-parser architecture” mean inside the database?**
+
+Are there two completely separate database instances? Does one engine use two parsers? Or does the system simply translate Oracle syntax into PostgreSQL syntax?
+
+The answer determines three practical things. Does SQL written for PostgreSQL mode behave the same on native PostgreSQL? Does the same optimizer generate the plans in Oracle mode? Can a planner feature written for PostgreSQL 19 still be used in Oracle mode?
+
+I ran three test configurations at `192.168.3.110` and checked those questions one by one.
+
+| Configuration | Image | Core version | Port (container / host) |
+| --- | --- | --- | --- |
+| `pg19` | `postgres:19` | PostgreSQL 19.0 (Debian 19.0-1.pgdg13+1) | 5432 / 5433 |
+| `ivorysql6`, PostgreSQL mode | `registry.highgo.com/ivorysql/ivorysql:6.0-ubi8` | PostgreSQL 19.0 (IvorySQL 6.0) | 5432 / 5435 |
+| `ivorysql6`, Oracle mode | Same as above, including the postmaster | Same as above, including the postmaster | 1521 / 1522 |
+
+The last two rows represent **one postmaster listening on two ports**. Both connections returned the same `postmaster_start_time` (`2026-12-06 12:03:22.844202+00`), `system_identifier` (`7716160439801511972`), and `data_directory`. The backend PIDs were different (1123 and 1130 in the test), showing that the connections were separate sessions.
+
+Every `docker exec ... -p 1521` in this article uses the **container port**. From the host, connect to 1522. Port 1521 on the host belongs to a different IvorySQL 5.6 container.
+
+All three test configurations used the same tables. `cmp_fact` had 300,000 rows and no indexes, and `cmp_dim` had 200 rows and a primary key. Testing began after `ANALYZE`. The `dim_id` values were generated as `(g%200)+1`, matching `cmp_dim.id` values 1 through 200 with no orphan rows. `WHERE v<300` matched 299 rows.
+
+---
+
+## 2. First layer of evidence: The engine is PostgreSQL 19
+
+```bash
+docker exec pg19 psql -U postgres -d postgres -Atc "select version()"
+docker exec ivorysql6 psql -U ivorysql -d postgres -Atc "select version()"
+docker exec ivorysql6 psql -U ivorysql -d postgres -p 1521 -Atc "select version()"   # Container port 1521, host port 1522
+```
+
+![Version strings from the three connections](/images/blog/ivorysql-6-0-compatibility-layers/fig01.webp)
+
+> **Figure 1.** Captured terminal output showing the version string at each connection point. The first is the official Debian build. The next two are IvorySQL 6.0 in PostgreSQL mode and Oracle mode.
+
+All three version strings begin with PostgreSQL 19.0.
+
+```
+PostgreSQL 19.0 (Debian 19.0-1.pgdg13+1) ... gcc (Debian 14.2.0-19) 14.2.0
+PostgreSQL 19.0 (IvorySQL 6.0) ... gcc (GCC) 8.5.0 20210514
+PostgreSQL 19.0 (IvorySQL 6.0) ... gcc (GCC) 8.5.0 20210514
+```
+
+The compilers differ, but `server_version_num` is `190000` in both products. This number is the numeric version identifier of the engine. Changing an image tag does not change it.
+
+The extension inventory provides stronger evidence. The announcement says IvorySQL is fully compatible with the PostgreSQL tool and extension ecosystem. Set comparison gives one way to test this claim.
+
+```bash
+docker exec pg19 psql -U postgres -d postgres -Atc "select name from pg_available_extensions order by 1" | LC_ALL=C sort > /tmp/pg19.txt
+docker exec ivorysql6 psql -U ivorysql -d postgres -Atc "select name from pg_available_extensions order by 1" | LC_ALL=C sort > /tmp/iv6.txt
+LC_ALL=C comm -23 /tmp/pg19.txt /tmp/iv6.txt    # Extensions present in PostgreSQL 19 and absent in IvorySQL
+```
+
+![Available extension counts and set differences](/images/blog/ivorysql-6-0-compatibility-layers/fig02.webp)
+
+> **Figure 2.** Captured terminal output. Native PostgreSQL 19 provides 47 extensions and IvorySQL 6.0 provides 67. The list of PostgreSQL 19-only extensions is empty.
+
+The results were:
+
+- Native PostgreSQL 19: 47 **available** extensions (`pg_available_extensions`).
+- IvorySQL 6.0: 67 **available** extensions.
+- **Extensions available in PostgreSQL 19 and missing in IvorySQL: 0.**
+
+Figure 2 shows the first 12 of the 20 extras. `ivorysql_ora`, `plisql`, `ora_btree_gin`, and `ora_btree_gist` relate to Oracle compatibility. `gb18030_2022` handles character encoding conversion. The remaining families, such as `plperl`, `plpython3u`, and `pltcl`, are procedural languages the upstream Debian image did not build in.
+
+**IvorySQL's inventory is a superset.** That comparison describes what is available; `pg_available_extensions` alone cannot establish functional equivalence. I installed five extensions common to all three connections and ran basic queries for `pgcrypto` SHA-256 digests, `hstore` lookups, `cube` dimensions, `ltree` paths and `subltree`, and `pg_trgm` similarity. The output matched for every test. For example, each SHA-256 digest was `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad` and each similarity score was `0.5714286`. I deleted the test database after testing.
+
+---
+
+## 3. Second layer of evidence: The same plans and identical advice strings
+
+The inventory shows that the features are available. Execution plans help establish whether behavior matches.
+
+In PostgreSQL 19, `pg_plan_advice` expresses optimizer decisions as advice that `EXPLAIN (PLAN_ADVICE)` can print. The advice acts like a fingerprint of those decisions. Advice strings that match character for character for the same SQL are **strong evidence** of shared planner logic. One query alone cannot establish this for every case.
+
+There is a configuration difference. The native `pg19` container includes `pg_plan_advice,pg_stash_advice` in `shared_preload_libraries`, so they are available immediately. IvorySQL 6.0 preloads `gb18030_2022, liboracle_parser, ivorysql_ora` and requires an explicit `LOAD` for the advice module. Both distributions ship the shared object. In PostgreSQL 19 it is under `/usr/lib/postgresql/19/lib/` and in IvorySQL 6.0 it is under `/var/local/ivorysql/ivorysql-6/lib/postgresql/`. PostgreSQL 19 already preloads the module. I explicitly loaded it in both IvorySQL sessions so all three could use plan advice.
+
+```sql
+LOAD 'pg_plan_advice';   -- pg19 preloads the module. This line is kept for consistency.
+EXPLAIN (COSTS OFF, PLAN_ADVICE)
+SELECT * FROM cmp_fact f JOIN cmp_dim d ON f.dim_id=d.id WHERE f.v<300;
+```
+
+![Query plan and generated advice for native PostgreSQL 19 and IvorySQL 6.0 in PostgreSQL mode](/images/blog/ivorysql-6-0-compatibility-layers/fig03a.webp)
+
+![Query plan and generated advice for IvorySQL 6.0 in Oracle mode](/images/blog/ivorysql-6-0-compatibility-layers/fig03b.webp)
+
+> **Figure 3.** Captured terminal output from the same SQL in native PostgreSQL 19, IvorySQL 6.0 PostgreSQL mode, and IvorySQL 6.0 Oracle mode. The plans and all five lines of generated advice match character for character.
+
+All three connections returned identical output.
+
+```
+ Hash Join
+   Hash Cond: (f.dim_id = d.id)
+   ->  Gather
+         Workers Planned: 1
+         ->  Parallel Seq Scan on cmp_fact f
+               Filter: (v < 300)
+   ->  Hash
+         ->  Seq Scan on cmp_dim d
+ Generated Plan Advice:
+   JOIN_ORDER(f d)
+   HASH_JOIN(d)
+   SEQ_SCAN(f d)
+   GATHER(f)
+   NO_GATHER(d)
+```
+
+The plan shapes matched, and so did the two lines recording the parallelism decisions: use Gather on `cmp_fact` and omit Gather on `cmp_dim`.
+
+I cross-checked three query shapes: an aggregate, a `WITH` CTE, and an `IN` subquery.
+
+```sql
+EXPLAIN (COSTS OFF, PLAN_ADVICE) SELECT count(*) FROM cmp_fact WHERE v<300;
+EXPLAIN (COSTS OFF, PLAN_ADVICE)
+WITH t AS (SELECT * FROM cmp_fact WHERE v<300) SELECT count(*) FROM t JOIN cmp_dim d ON t.dim_id=d.id;
+EXPLAIN (COSTS OFF, PLAN_ADVICE)
+SELECT * FROM cmp_dim WHERE id IN (SELECT dim_id FROM cmp_fact WHERE v<300);
+```
+
+Generated Plan Advice matched character for character for each of those queries at all three connection points. For example, each CTE plan included `JOIN_ORDER(cmp_fact d)`, `NESTED_LOOP_PLAIN(d)`, `SEQ_SCAN(cmp_fact)`, `INDEX_ONLY_SCAN(d public.cmp_dim_pkey)`, and `GATHER((d cmp_fact))`. Each `IN` subquery included `SEMIJOIN_NON_UNIQUE(cmp_fact)`.
+
+**The conclusion is limited to the four queries tested.** The plans and advice strings match across all three connections, which is consistent with the systems sharing the upstream optimizer. The tests gave no indication of a separate IvorySQL optimizer. The claim that it is the PostgreSQL 19 optimizer is an inference from the results, which do not cover every planning path.
+
+This also makes the announced “15 days to follow PostgreSQL 19” more feasible from an engineering perspective. If the optimizer comes from upstream, the core can be updated and the syntax layer ported without rewriting the optimizer. This is an inference based on the structure above, independent of any official account of the development process.
+
+---
+
+## 4. Third layer of evidence: Syntax is separated by mode
+
+Matching behavior in the engine and planner does not make the two dialects interchangeable.
+
+I selected several Oracle features from the announcement and sent the same SQL to all three connection points.
+
+```sql
+SELECT rownum FROM cmp_dim WHERE rownum<=3;
+SELECT listagg(v,',') WITHIN GROUP (ORDER BY id) FROM cmp_dim WHERE id<=3;
+SELECT 1+1 FROM dual;
+SELECT nvl(NULL,'x');
+SELECT sysdate;
+```
+
+![Oracle SQL examples produce errors in PostgreSQL mode and results in Oracle mode](/images/blog/ivorysql-6-0-compatibility-layers/fig04.webp)
+
+> **Figure 4.** Captured terminal output. The Oracle syntax produces errors in IvorySQL 6.0 PostgreSQL mode and native PostgreSQL 19. The Oracle mode returns results.
+
+The results fell into two groups.
+
+| Connection | ROWNUM | LISTAGG | DUAL / NVL / SYSDATE |
+| --- | --- | --- | --- |
+| IvorySQL 6.0, PostgreSQL mode | `column "rownum" does not exist` | `function listagg(text, unknown, integer) does not exist` | `relation "dual" does not exist`, `function nvl(unknown, unknown) does not exist`, and `column "sysdate" does not exist`, respectively |
+| Native PostgreSQL 19 | Same as above | Same as above | Same as above |
+| IvorySQL 6.0, Oracle mode | Returns `1 2 3` | Returns `d1,d2,d3` | Returns `2 / x / 2026-12-06` |
+
+I compared the errors for all five statements in PostgreSQL mode and native PostgreSQL 19 with `diff -u`. The diff was empty. PostgreSQL mode even reproduces the errors native PostgreSQL reports for the syntax it does not recognize. In these tests, that is the most precise observable meaning of “100% compatible with native PostgreSQL.”
+
+I also tested object types, a more involved capability listed among the 48 Oracle features in the announcement.
+
+```sql
+CREATE TYPE ty_addr AS OBJECT (city text, zip text);
+```
+
+- PostgreSQL mode: `ERROR: syntax error at or near "OBJECT"`.
+- Native PostgreSQL 19: the same syntax error.
+- Oracle mode: `CREATE TYPE` succeeds.
+
+I went beyond DDL in Oracle mode. After `CREATE TABLE addr_probe(id int, a ty_addr_probe)`, I inserted `ty_addr_probe('Beijing','100000')`. Reading `(a).city` and `(a).zip` returned `Beijing/100000`. I deleted the test objects afterward.
+
+Autonomous transactions have their own boundary. `PRAGMA AUTONOMOUS_TRANSACTION` produces a syntax error in PostgreSQL mode. In Oracle mode it **allows the procedure to be created**. In the test environment, invoking the procedure required the `dblink` extension. After installing it, `CALL` still returned `procedure public.at_insert() does not exist` from the separate `dblink` connection. The test confirms only the DDL. It does not verify autonomous transaction execution or establish that the feature is ready to use in production based on this test.
+
+Use the port for the dialect you need. Oracle-style syntax sent to the PostgreSQL mode can fail with the same errors seen in native PostgreSQL.
+
+---
+
+## 5. The key test: PostgreSQL 19 plan advice changes a plan for Oracle SQL
+
+The first three layers were tested separately. The next experiment tests how they work together.
+
+The idea is to turn on `PLAN_ADVICE` for an **Oracle-specific SQL query**, then constrain it with advice. The criterion is whether the **execution plan actually changes**. A `matched` result means the constraint was accepted and can also appear when the constraint changes nothing.
+
+First, a counterexample illustrates the distinction.
+
+```sql
+-- No-op constraint: cmp_dim has only 200 rows and already avoids Gather
+EXPLAIN (COSTS OFF, PLAN_ADVICE) SELECT rownum,id FROM cmp_dim WHERE rownum<=3;
+SET pg_plan_advice.advice = 'NO_GATHER(cmp_dim)';
+EXPLAIN (COSTS OFF) SELECT rownum,id FROM cmp_dim WHERE rownum<=3;
+```
+
+The plan remained `Limit -> Seq Scan on cmp_dim` before and after the advice, even though the output showed `NO_GATHER(cmp_dim) /* matched */`. In another test I used the table name in `NO_GATHER(cmp_fact)` for a join that assigned that table the alias `f`. The result was `/* not matched */`. **Advice matches the alias when a table has one.**
+
+Now run the example that changes the plan in Oracle mode.
+
+```sql
+LOAD 'pg_plan_advice';
+
+-- First query: check whether Oracle-specific SQL generates advice
+EXPLAIN (COSTS OFF, PLAN_ADVICE)
+SELECT f.id,d.v FROM cmp_fact f JOIN cmp_dim d ON f.dim_id=d.id
+ WHERE f.v<300 AND rownum<=10;
+
+-- Second query: constrain the same SQL with advice
+SET pg_plan_advice.advice = 'SEQ_SCAN(d)';
+EXPLAIN (COSTS OFF)
+SELECT f.id,d.v FROM cmp_fact f JOIN cmp_dim d ON f.dim_id=d.id
+ WHERE f.v<300 AND rownum<=10;
+RESET pg_plan_advice.advice;
+```
+
+![Oracle-mode join changes from nested loop with an index scan to hash join with a sequential scan](/images/blog/ivorysql-6-0-compatibility-layers/fig05.webp)
+
+> **Figure 5.** Captured terminal output. The join with `rownum` generates plan advice in Oracle mode. After applying `SEQ_SCAN(d)`, the plan changes from Nested Loop + Index Scan to Hash Join + Seq Scan and the feedback is `matched`.
+
+The first query returned:
+
+```
+ Limit
+   ->  Nested Loop
+         ->  Seq Scan on cmp_fact f
+               Filter: (v < 300)
+         ->  Index Scan using cmp_dim_pkey on cmp_dim d
+               Index Cond: (id = f.dim_id)
+ Generated Plan Advice:
+   JOIN_ORDER(f d)
+   NESTED_LOOP_PLAIN(d)
+   SEQ_SCAN(f)
+   INDEX_SCAN(d public.cmp_dim_pkey)
+   NO_GATHER(f d)
+```
+
+The actual output of the second query was:
+
+```
+ Limit
+   ->  Hash Join
+         Hash Cond: (f.dim_id = d.id)
+         ->  Seq Scan on cmp_fact f
+               Filter: (v < 300)
+         ->  Hash
+               ->  Seq Scan on cmp_dim d
+ Supplied Plan Advice:
+   SEQ_SCAN(d) /* matched */
+```
+
+**The plan changed from Nested Loop + Index Scan to Hash Join + Seq Scan, with `matched` feedback.** This connects the three layers.
+
+1. **Syntax.** The Oracle parser handles `ROWNUM`. The PostgreSQL parser does not recognize it.
+2. **Planning.** The parsed query goes to the PostgreSQL 19 planner, where `pg_plan_advice` can change the plan.
+3. **Data.** The two ports share a catalog. After I created and populated `share_probe` on the PostgreSQL port, I could read it immediately on the Oracle port.
+
+The third point has a boundary. **Sharing a catalog leaves each session with its own transaction.** I began a transaction on the PostgreSQL port and inserted `id=777` without committing. A query on the Oracle port found zero rows with that ID. It still found zero rows after rollback.
+
+The first advice lists `cmp_dim` but contains no `rownum`. This suggests that `rownum` has already been processed at parse time and the planner receives an ordinary PostgreSQL query tree. The test did not directly observe the parser implementation.
+
+**The two parsers provide separate syntax paths, with shared planning and data** (an inference from these tests, independent of the wording in the official architecture documentation).
+
+For a plan problem in Oracle mode, the same starting points are available as in native PostgreSQL. The tests verified `EXPLAIN` and plan advice. `pg_stat_statements` was in the available extension list but was not installed in any of the three configurations, so it would first need `CREATE EXTENSION`.
+
+---
+
+## 6. What matches native PostgreSQL 19 and what differs
+
+The following table summarizes the four sets of experiments.
+
+| Dimension | Native PostgreSQL 19 | IvorySQL 6.0, PostgreSQL mode | IvorySQL 6.0, Oracle mode |
+| --- | --- | --- | --- |
+| Engine version string | `PostgreSQL 19.0 (Debian...)` | `PostgreSQL 19.0 (IvorySQL 6.0)` | Same as PostgreSQL mode, same postmaster |
+| `server_version_num` | 190000 | 190000 | 190000 |
+| Available extensions | 47 | 67, including all 47 | Same as PostgreSQL mode |
+| Basic functions of 5 common extensions | Baseline | All results match | All results match |
+| Errors for five Oracle statements | Baseline | Match character for character | Syntax works |
+| `CREATE TYPE ... AS OBJECT` | Syntax error | Syntax error | DDL and attribute reads verified |
+| Autonomous transactions | N/A | `PRAGMA` syntax error | DDL succeeds, `CALL` did not |
+| Execution plans for four queries | Baseline | Match character for character | Match character for character |
+| Generated Plan Advice | Matches for all four queries | Matches for all four queries | Matches for all four queries |
+| `pg_plan_advice` changes plans for Oracle syntax | N/A (syntax unsupported) | N/A | **Works. `SEQ_SCAN(d)` returns `matched` and changes the plan.** |
+| `pg_stash_advice` extension | Version 1.0 available | Version 1.0 available | Same as PostgreSQL mode |
+| `REPACK` | Ran successfully | Ran successfully | Ran successfully |
+| Data dictionary | Separate instance catalog (baseline) | Same catalog as the Oracle port | Same catalog as the PostgreSQL port, with independent sessions and transactions |
+
+**The tests show matching engine behavior, planner output, and extension support. The two IvorySQL modes share data and provide separate entry points for their SQL dialects.**
+
+---
+
+## 7. Practical takeaways
+
+**PostgreSQL mode's SQL behavior closely matches native PostgreSQL 19.** The outputs matched for the tested `SELECT` and `EXPLAIN` statements, errors for five Oracle statements, and basic operations for five extensions. The tests did not cover broader migration scenarios such as PL/pgSQL, partitioning, FDWs, or transaction isolation levels.
+
+**Oracle mode adds a syntax layer to the same database.** In the tested cases, execution plans and advice matched PostgreSQL 19, and `EXPLAIN` and plan advice worked for investigating slow SQL in Oracle mode. Autonomous transaction execution was an exception and did not work in the test environment.
+
+**The two ports share an instance and maintain separate transactions.** They share the catalog and data files, and each connection has its own session and transaction. The other connection cannot see uncommitted changes. Use roles and database design for permission isolation.
+
+**Check `shared_preload_libraries`.** The native PostgreSQL 19 container preloads `pg_plan_advice,pg_stash_advice`. The IvorySQL 6.0 container does not preload them by default. To use plan advice, run `LOAD 'pg_plan_advice'` explicitly, or add it to the preload list and restart. The two containers ship the extension with different defaults.
+
+**To verify the effect of `matched`, compare execution plans.** The feedback also appears when the constraint does not change the plan. Compare the plans before and after applying it. Write advice against the alias when one is present. In the test, `NO_GATHER(cmp_fact)` with alias `f` was `not matched`, while `NO_GATHER(f)` worked.
+
+**The `pg_plan_advice` shared object is in `lib/postgresql/`.** Follow the directory layout in the documentation. Listing only the top-level `lib/` directory can miss the shared object.
+
+---
+
+## Appendix: Test environment
+
+| Item | Details |
+| --- | --- |
+| Server | `192.168.3.110`, CentOS 7, x86_64 |
+| Native PostgreSQL 19 | `postgres:19`, Debian 19.0-1.pgdg13+1, container 5432 / host 5433 |
+| IvorySQL 6.0 | `registry.highgo.com/ivorysql/ivorysql:6.0-ubi8`, PostgreSQL 19.0, container 5432 / host 5435 (PostgreSQL), container 1521 / host 1522 (Oracle) |
+| Data volumes | `ivory6_pgdata`, separate from the 5.6 instance's `ivory_pgdata` |
+| Test tables | `cmp_fact` with 300,000 rows and no indexes, `cmp_dim` with 200 rows and a primary key. Tests ran after `ANALYZE`. |
+
+The five numbered figures show actual terminal sessions from MobaXterm connected to `192.168.3.110`. The images were cropped to the terminal area, and the output is unmodified. All `EXPLAIN` output came from running the queries on the actual server.
+
+**About the three-layer description.** This is an inference from the observations in this article. IvorySQL's official documentation does not define the architecture this way. The official release announcement gives the scope of “100% compatible.” This article reports the observed behavior within that scope.
