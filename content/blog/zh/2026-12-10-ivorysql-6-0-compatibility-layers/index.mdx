@@ -1,0 +1,335 @@
+---
+slug: "ivorysql-6-0-compatibility-layers"
+title: "IvorySQL 6.0 的“100% 兼容”，兼容的到底是哪一层"
+date: "2026-12-10"
+author: "尚雷"
+category: "IvorySQL"
+image: "/images/blog/covers/ivorysql-6-0-compatibility-layers.webp"
+tags: ["IvorySQL 6.0", "PostgreSQL 19", "Oracle Compatibility", "Query Planning"]
+description: "对照测试原生 PostgreSQL 19 与 IvorySQL 6.0 的两种模式，观察语法、执行计划、扩展和数据访问的兼容边界。"
+---
+
+**三实例对照实测：PG 19 原生、IvorySQL 6.0 的 PG 模式与 Oracle 模式**
+
+> **导读**　官方发布稿说 6.0 内核升到 PG 19、"100% 兼容原生 PostgreSQL"。公开转载中较少见到对这句话的验证。本文在同一台机器上跑了三个实例，用执行计划、扩展清单和 pg_plan_advice 做探针，把双 Parser 架构的边界拆成三层：语法层分流、规划层共用、数据层共享。同时明确标出哪些是实测事实、哪些是基于实测的推断。
+
+---
+
+## 一、发布稿里最值得验证的一句话
+
+2026 年 12 月 4 日，IvorySQL 6.0 发布。官方稿列了三样东西：内核跟进 PostgreSQL 19、新增 48 项 Oracle 兼容能力、引入实时查询分析引擎。
+
+转载文章基本是这个清单的重新排版。有一个问题值得追问：
+
+**"基于双 Parser 架构设计，100% 兼容原生 PostgreSQL"——这句话在数据库内部对应的是什么？**
+
+是两个完全独立的数据库实例？是一套内核挂两个语法解析器？还是只是把 Oracle 语法翻译成 PG 语法？
+
+答案决定了三件很实际的事：PG 模式下写的 SQL 换到原生 PG 上会不会变样；Oracle 模式里的执行计划是不是同一套优化器算出来的；一个为 PG 19 写的规划器特性，在 Oracle 模式下还能不能用。
+
+我在 192.168.3.110 上跑了三个实例，把这三件事逐项测了一遍：
+
+| 实例 | 镜像 | 内核 | 端口（容器内 / 宿主机） |
+|---|---|---|---|
+| pg19 | postgres:19 | PostgreSQL 19.0（Debian 19.0-1.pgdg13+1） | 5432 / 5433 |
+| ivorysql6 PG 模式 | registry.highgo.com/ivorysql/ivorysql:6.0-ubi8 | PostgreSQL 19.0（IvorySQL 6.0） | 5432 / 5435 |
+| ivorysql6 Oracle 模式 | 同上，同一 postmaster | 同上，同一 postmaster | 1521 / 1522 |
+
+注意后两行：**PG 模式和 Oracle 模式不是两个容器，是同一个 postmaster 同时监听两个端口**。真机证据：两个连接点返回相同的 postmaster_start_time（2026-12-06 12:03:22.844202+00）和相同的 system_identifier（7716160439801511972），data_directory 也相同；不同的是 backend pid（实测为 1123、1130），说明是两个独立会话。
+
+本文所有 docker exec ... -p 1521 用的是**容器内端口**；从宿主机连接时对应 1522。宿主机的 1521 属于另一个 5.6 容器，不要混用。
+
+三个实例用同一组测试表：cmp_fact 30 万行（零索引），cmp_dim 200 行（主键），ANALYZE 之后开测。dim_id 取 (g%200)+1，与 cmp_dim.id 的 1–200 完全对应，无孤儿行；WHERE v<300 命中 299 行。
+
+---
+
+## 二、第一层证据：内核确实是 PG 19，不是"仿 PG 19"
+
+```bash
+docker exec pg19 psql -U postgres -d postgres -Atc "select version()"
+docker exec ivorysql6 psql -U ivorysql -d postgres -Atc "select version()"
+docker exec ivorysql6 psql -U ivorysql -d postgres -p 1521 -Atc "select version()"   # 容器内 1521，宿主机 1522
+```
+
+![图 1](/images/blog/ivorysql-6-0-compatibility-layers/fig01.webp)
+
+> 【图 1】真实终端执行：三个连接点的版本字符串。前一个是 Debian 官方编译版，后两个是 IvorySQL 6.0 的 PG 模式与 Oracle 模式
+
+三条输出的前缀都是 PostgreSQL 19.0：
+
+```
+PostgreSQL 19.0 (Debian 19.0-1.pgdg13+1) ... gcc (Debian 14.2.0-19) 14.2.0
+PostgreSQL 19.0 (IvorySQL 6.0) ... gcc (GCC) 8.5.0 20210514
+PostgreSQL 19.0 (IvorySQL 6.0) ... gcc (GCC) 8.5.0 20210514
+```
+
+编译器不同，但 server_version_num 两边都是 190000。这个数字骗不了人——它是内核版本的数值标识，改镜像 tag 改不了。
+
+更有说服力的是扩展清单。官方说"100% 兼容 PostgreSQL 周边工具和扩展"，这话可以用集合运算验证：
+
+```bash
+docker exec pg19 psql -U postgres -d postgres -Atc "select name from pg_available_extensions order by 1" | LC_ALL=C sort > /tmp/pg19.txt
+docker exec ivorysql6 psql -U ivorysql -d postgres -Atc "select name from pg_available_extensions order by 1" | LC_ALL=C sort > /tmp/iv6.txt
+LC_ALL=C comm -23 /tmp/pg19.txt /tmp/iv6.txt    # PG19 有、IvorySQL 没有的
+```
+
+![图 2](/images/blog/ivorysql-6-0-compatibility-layers/fig02.webp)
+
+> 【图 2】真实终端执行：原生 PG 19 可提供 47 个扩展，IvorySQL 6.0 可提供 67 个；PG19-only 段为空
+
+结果是：
+
+- 原生 PG 19：47 个**可提供**扩展（pg_available_extensions）
+- IvorySQL 6.0：67 个**可提供**扩展
+- **PG19 有而 IvorySQL 没有的：0 个**
+
+多出来的 20 个，看图 2 列出的前 12 个就明白是什么了：ivorysql_ora、plisql、ora_btree_gin、ora_btree_gist 是 Oracle 兼容相关，gb18030_2022 是字符编码转换，其余 plperl/plpython3u/pltcl 一串是上游 Debian 镜像没编进去的过程语言。
+
+**这是清单上的"超集"关系，不是"改写"关系。** pg_available_extensions 反映的是编译时可提供的扩展，不等于功能已经逐项验证等价。为此我在三个连接点各建了 5 个共有扩展并跑基础查询：pgcrypto 的 SHA-256 摘要、hstore 取值、cube 维度、ltree 路径与 subltree、pg_trgm 相似度，输出逐项一致（例如 SHA-256 均为 `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`，相似度均为 0.5714286）。测试库已删除。
+
+---
+
+## 三、第二层证据：规划层表现一致，建议串逐字相同
+
+扩展清单只能证明"东西都在"，证明不了"行为一样"。真正的探针是执行计划。
+
+PG 19 的 pg_plan_advice 把优化器做过的决策翻译成一行建议，EXPLAIN (PLAN_ADVICE) 能把它打印出来。这相当于优化器的"决策指纹"——如果两个数据库对同一条 SQL 给出逐字相同的建议串，这是共用规划逻辑的**强证据**；但单条 SQL 不构成穷举证明。
+
+这里有个配置差异要先说明。原生 pg19 容器把 pg_plan_advice,pg_stash_advice 放进了 shared_preload_libraries，开箱即用；IvorySQL 6.0 的预加载列表是 gb18030_2022, liboracle_parser, ivorysql_ora，没有 advice 模块，要显式 LOAD。这是容器配置差异，不是能力差异——.so 就在发行包里（PG19 在 /usr/lib/postgresql/19/lib/，IvorySQL 6.0 在 /var/local/ivorysql/ivorysql-6/lib/postgresql/）。PG19 已预加载，无需 LOAD；IvorySQL 6.0 的两个连接点都显式 LOAD，保证三处都能用上 advice。
+
+```sql
+LOAD 'pg_plan_advice';   -- pg19 已预加载，此处保留只为口径一致
+EXPLAIN (COSTS OFF, PLAN_ADVICE)
+SELECT * FROM cmp_fact f JOIN cmp_dim d ON f.dim_id=d.id WHERE f.v<300;
+```
+
+![图 3 上](/images/blog/ivorysql-6-0-compatibility-layers/fig03a.webp)
+
+![图 3 下](/images/blog/ivorysql-6-0-compatibility-layers/fig03b.webp)
+
+> 【图 3】真实终端执行：同一条 SQL 在 PG 19、IvorySQL 6.0 PG 模式、Oracle 模式下的输出。三段计划与 Generated Plan Advice 五行逐字一致
+
+三段的输出完全相同：
+
+```
+ Hash Join
+   Hash Cond: (f.dim_id = d.id)
+   ->  Gather
+         Workers Planned: 1
+         ->  Parallel Seq Scan on cmp_fact f
+               Filter: (v < 300)
+   ->  Hash
+         ->  Seq Scan on cmp_dim d
+ Generated Plan Advice:
+   JOIN_ORDER(f d)
+   HASH_JOIN(d)
+   SEQ_SCAN(f d)
+   GATHER(f)
+   NO_GATHER(d)
+```
+
+不只是计划形状一样，连"在 cmp_fact 上放 Gather、不在 cmp_dim 上放 Gather"这种并行决策都被逐字记录成同样两行。
+
+我又换了三种不同形状的 SQL 做交叉验证——聚合、WITH CTE、IN 子查询：
+
+```sql
+EXPLAIN (COSTS OFF, PLAN_ADVICE) SELECT count(*) FROM cmp_fact WHERE v<300;
+EXPLAIN (COSTS OFF, PLAN_ADVICE)
+WITH t AS (SELECT * FROM cmp_fact WHERE v<300) SELECT count(*) FROM t JOIN cmp_dim d ON t.dim_id=d.id;
+EXPLAIN (COSTS OFF, PLAN_ADVICE)
+SELECT * FROM cmp_dim WHERE id IN (SELECT dim_id FROM cmp_fact WHERE v<300);
+```
+
+三条 SQL 在三个连接点给出的 Generated Plan Advice 同样逐字一致。比如 CTE 那条都是 `JOIN_ORDER(cmp_fact d)`、`NESTED_LOOP_PLAIN(d)`、`SEQ_SCAN(cmp_fact)`、`INDEX_ONLY_SCAN(d public.cmp_dim_pkey)`、`GATHER((d cmp_fact))`；IN 子查询那条都带 `SEMIJOIN_NON_UNIQUE(cmp_fact)`。
+
+**结论要分层说**：就本文四条 SQL 而言，三个连接点的计划与建议串完全一致，与"共用上游优化器"的判断相符；在测试场景中未发现 IvorySQL 另写优化器的迹象。但这不是对全部规划路径的证明，"它就是 PG 19 的优化器"属于基于实测的推断。
+
+这也让官方"15 天跟进 PG 19"在工程上更可行——如果优化器是上游的，要做的就是换内核并移植语法层，而不是重写优化器。这是基于上述结构的推断，不是官方对研发流程的说明。
+
+---
+
+## 四、第三层证据：语法层是真隔离，不是"混着用"
+
+内核和规划层表现一致，不代表两种语法可以随便混。
+
+拿官方列出来的几项 Oracle 语法做对照实验，同样的 SQL 分别发到三个连接点：
+
+```sql
+SELECT rownum FROM cmp_dim WHERE rownum<=3;
+SELECT listagg(v,',') WITHIN GROUP (ORDER BY id) FROM cmp_dim WHERE id<=3;
+SELECT 1+1 FROM dual;
+SELECT nvl(NULL,'x');
+SELECT sysdate;
+```
+
+![图 4](/images/blog/ivorysql-6-0-compatibility-layers/fig04.webp)
+
+> 【图 4】真实终端执行：Oracle 语法在 IvorySQL 6.0 的 PG 模式和原生 PG 19 下报错，在 Oracle 模式下正常返回结果
+
+结果分成两组：
+
+| 连接点 | ROWNUM | LISTAGG | DUAL / NVL / SYSDATE |
+|---|---|---|---|
+| IvorySQL 6.0 PG 模式 | column "rownum" does not exist | function listagg(text, unknown, integer) does not exist | 分别报 relation "dual" does not exist、function nvl(unknown, unknown) does not exist、column "sysdate" does not exist |
+| 原生 PG 19 | 同上 | 同上 | 同上 |
+| IvorySQL 6.0 Oracle 模式 | 返回 1 2 3 | 返回 d1,d2,d3 | 返回 2 / x / 2026-12-06 |
+
+五条语法在 PG 模式与原生 PG 19 下的报错文本，我用 diff -u 逐字比对，结果为空。PG 模式不仅"能用 PG 语法"，连"PG 语法不认识的东西也照样不认识"——这是"100% 兼容原生 PostgreSQL"最精确的可观察含义。
+
+再验证一项更重的——对象类型。官方稿把它列在 48 项兼容能力里：
+
+```sql
+CREATE TYPE ty_addr AS OBJECT (city text, zip text);
+```
+
+- PG 模式：ERROR: syntax error at or near "OBJECT"
+- 原生 PG 19：同样的语法错误
+- Oracle 模式：CREATE TYPE 成功
+
+这不是只停在 DDL。我在 Oracle 模式下用它建表、插入并读属性：`CREATE TABLE addr_probe(id int, a ty_addr_probe)` 后插入 `ty_addr_probe('Beijing','100000')`，`(a).city` 与 `(a).zip` 读出 Beijing/100000。测试对象已删除。
+
+自治事务要单独说清楚边界。PRAGMA AUTONOMOUS_TRANSACTION 在 PG 模式下报语法错，在 Oracle 模式下**可以创建过程**。但本次环境里，过程调用依赖 dblink 扩展；安装后 CALL 仍报 procedure public.at_insert() does not exist（来自 dblink 的独立连接）。因此本文只确认"DDL 可建"，**不把自治事务的执行能力列为已验证结论**，也不建议据此直接上生产。
+
+所以别指望"在 PG 模式里顺手写一句 Oracle 语法"。两个端口是两套语法入口，走错了就是语法错误，而且错误信息和原生 PG 一样。
+
+---
+
+## 五、关键实验：Oracle 语法的 SQL，能被 PG 19 的 advice 真正改变计划
+
+前面三层还只是"分别验证"。下面这个实验验证三者的关系。
+
+思路：给一条**纯 Oracle 语法**的 SQL 打开 PLAN_ADVICE，再用 advice 约束它。判断标准不是"有没有返回 matched"，而是**执行计划有没有真的变化**。matched 只表示约束被接受，空约束也会 matched。
+
+先看一个反例，避免踩坑：
+
+```sql
+-- 空约束：cmp_dim 只有 200 行，原本就不会走 Gather
+EXPLAIN (COSTS OFF, PLAN_ADVICE) SELECT rownum,id FROM cmp_dim WHERE rownum<=3;
+SET pg_plan_advice.advice = 'NO_GATHER(cmp_dim)';
+EXPLAIN (COSTS OFF) SELECT rownum,id FROM cmp_dim WHERE rownum<=3;
+```
+
+施加 advice 前后计划完全相同，都是 Limit -> Seq Scan on cmp_dim，尽管反馈是 NO_GATHER(cmp_dim) /* matched */。另一次用表名 NO_GATHER(cmp_fact) 去约束带别名 f 的 join，返回 /* not matched */——**advice 按别名匹配，不按表名匹配**。
+
+正例如下，在 Oracle 模式执行：
+
+```sql
+LOAD 'pg_plan_advice';
+
+-- 第一条：Oracle 专有语法，看能否生成 advice
+EXPLAIN (COSTS OFF, PLAN_ADVICE)
+SELECT f.id,d.v FROM cmp_fact f JOIN cmp_dim d ON f.dim_id=d.id
+ WHERE f.v<300 AND rownum<=10;
+
+-- 第二条：用 advice 约束同一条 SQL
+SET pg_plan_advice.advice = 'SEQ_SCAN(d)';
+EXPLAIN (COSTS OFF)
+SELECT f.id,d.v FROM cmp_fact f JOIN cmp_dim d ON f.dim_id=d.id
+ WHERE f.v<300 AND rownum<=10;
+RESET pg_plan_advice.advice;
+```
+
+![图 5](/images/blog/ivorysql-6-0-compatibility-layers/fig05.webp)
+
+> 【图 5】真实终端执行：Oracle 模式下，带 rownum 的 join 生成了 Generated Plan Advice；施加 SEQ_SCAN(d) 后计划由 Nested Loop + Index Scan 变为 Hash Join + Seq Scan，反馈 matched
+
+第一条给出：
+
+```
+ Limit
+   ->  Nested Loop
+         ->  Seq Scan on cmp_fact f
+               Filter: (v < 300)
+         ->  Index Scan using cmp_dim_pkey on cmp_dim d
+               Index Cond: (id = f.dim_id)
+ Generated Plan Advice:
+   JOIN_ORDER(f d)
+   NESTED_LOOP_PLAIN(d)
+   SEQ_SCAN(f)
+   INDEX_SCAN(d public.cmp_dim_pkey)
+   NO_GATHER(f d)
+```
+
+第二条的实际输出：
+
+```
+ Limit
+   ->  Hash Join
+         Hash Cond: (f.dim_id = d.id)
+         ->  Seq Scan on cmp_fact f
+               Filter: (v < 300)
+         ->  Hash
+               ->  Seq Scan on cmp_dim d
+ Supplied Plan Advice:
+   SEQ_SCAN(d) /* matched */
+```
+
+**计划从 Nested Loop + Index Scan 真的变成了 Hash Join + Seq Scan，反馈 matched。** 这就把三层结构串起来了：
+
+1. 语法层：ROWNUM 由 Oracle Parser 解析，PG Parser 不认
+2. 规划层：解析结果交给 PG 19 规划器，pg_plan_advice 能介入并改变计划
+3. 数据层：两个端口共享同一份 catalog——PG 端口建表写入的 share_probe，Oracle 端口立刻读到
+
+第 3 点要补一个边界：**共享 catalog 不等于共享事务**。PG 端口开启事务插入 id=777 未提交时，Oracle 端口查询该行数为 0；回滚后仍为 0。两个连接是独立会话、独立事务。
+
+第一条 advice 里只出现表名 cmp_dim 而没有 rownum；据此推测，rownum 在解析阶段已被处理，规划器看到的是一棵普通的 PG 查询树。这不是对解析器实现的直接观测。
+
+**双 Parser 是"语法层分流、规划层共用、数据层共享"**（基于本文实测的推断，非官方架构文档原话）。
+
+在 Oracle 模式下遇到的执行计划问题，排查入口与原生 PG 相同：EXPLAIN 已实测可用；plan advice 已实测可用；pg_stat_statements 在扩展清单中可见，但本次三个实例都没有安装，需要先 CREATE EXTENSION。
+
+---
+
+## 六、和原生 PG 19 摆在一起看：异同到底在哪
+
+把四批实验的结论收拢成一张表：
+
+| 维度 | 原生 PG 19 | IvorySQL 6.0 PG 模式 | IvorySQL 6.0 Oracle 模式 |
+|---|---|---|---|
+| 内核版本字符串 | PostgreSQL 19.0 (Debian...) | PostgreSQL 19.0 (IvorySQL 6.0) | 同左，同一 postmaster |
+| server_version_num | 190000 | 190000 | 190000 |
+| 可提供扩展数 | 47 | 67（前者全部包含） | 同左 |
+| 5 个共有扩展功能 | 基准 | 逐项一致 | 逐项一致 |
+| 五条 Oracle 语法报错 | 基准 | 逐字一致 | 语法可用 |
+| CREATE TYPE ... AS OBJECT | 语法错误 | 语法错误 | DDL 与属性读取实测通过 |
+| 自治事务 | 不适用 | PRAGMA 语法错误 | DDL 可建，CALL 未跑通 |
+| 执行计划（4 条 SQL） | 基准 | 逐字一致 | 逐字一致 |
+| Generated Plan Advice | 四条一致 | 四条一致 | 四条一致 |
+| pg_plan_advice 改变 Oracle 语法 SQL 的计划 | 不适用（语法不支持） | 不适用 | **支持，SEQ_SCAN(d) 反馈 matched 且计划变化** |
+| pg_stash_advice 扩展 | 可提供 1.0 | 可提供 1.0 | 同左 |
+| REPACK | 实际执行成功 | 实际执行成功 | 实际执行成功 |
+| 数据字典 | 独立实例 catalog（基准） | 同一份 catalog（与 ORA 端口共享） | 同一份 catalog（与 PG 端口共享）；会话与事务独立 |
+
+**相同的是内核表现、规划器输出、扩展基座和数据；不同的是语法入口。**
+
+---
+
+## 七、几个实操结论
+
+**PG 模式的 SQL 层与原生 PG 19 高度一致。** 在本文测试的 SELECT/EXPLAIN、五条语法报错、5 个扩展基础功能范围内，两者输出一致；更广的迁移场景（PL/pgSQL、分区、FDW、事务隔离级别等）未验证，不能一概而论。
+
+**Oracle 模式是"多了一层语法"，不是"换了数据库"。** 在本文测试范围内，执行计划、advice 输出与 PG 19 一致，plan advice 和 EXPLAIN 可以直接用于排查 Oracle 模式下的慢 SQL。自治事务是明确例外，当前环境未能跑通。
+
+**跨端口不是跨实例，也不是同一事务。** 两个端口共享 catalog 和数据文件，但会话与事务相互独立；未提交数据对另一端口不可见。权限隔离要靠角色和数据库设计，不能指望"端口不同就隔离了"。
+
+**注意 `shared_preload_libraries` 的配置差异。** 原生 PG 19 容器预加载了 `pg_plan_advice,pg_stash_advice`，IvorySQL 6.0 默认没有。要用 plan advice，得显式 `LOAD 'pg_plan_advice'`，或者把它加进预加载列表后重启。这不是能力缺失，是默认值不同。
+
+**advice 的 matched 不等于计划变了。** 空约束也会 matched。判断是否真正生效，要对比施加 advice 前后的执行计划。写 advice 时用别名，不用表名——本文实测 NO_GATHER(cmp_fact) 对别名 f 返回 not matched，NO_GATHER(f) 才生效。
+
+**pg_plan_advice 的 .so 位置有坑。** 它在 lib/postgresql/ 子目录下，不在 lib/ 顶层。按官方文档的目录结构找，别在顶层 ls 一次就下结论说"没编进来"。
+
+---
+
+## 附录：本文实测环境
+
+| 项 | 说明 |
+|---|---|
+| 服务器 | 192.168.3.110，CentOS 7，x86_64 |
+| 原生 PG 19 | postgres:19，Debian 19.0-1.pgdg13+1，容器内 5432 / 宿主机 5433 |
+| IvorySQL 6.0 | registry.highgo.com/ivorysql/ivorysql:6.0-ubi8，PostgreSQL 19.0，容器内 5432 / 宿主机 5435（PG），容器内 1521 / 宿主机 1522（Oracle） |
+| 数据卷 | ivory6_pgdata，与 5.6 实例的 ivory_pgdata 完全独立 |
+| 测试表 | cmp_fact 30 万行（零索引），cmp_dim 200 行（主键），ANALYZE 后测试 |
+
+文中 5 张截图为桌面 MobaXterm 连接 192.168.3.110 的真实终端画面，输出内容未修改，仅对终端区域做了裁剪。所有 EXPLAIN 输出来自真机执行，未使用模拟或美化工具。
+
+**关于"三层结构"的表述**：这是基于本文实测证据的推断，不是 IvorySQL 官方文档的定义；"100% 兼容"的边界也由官方发布稿给出，本文只描述可观察的行为，不替官方下定义。

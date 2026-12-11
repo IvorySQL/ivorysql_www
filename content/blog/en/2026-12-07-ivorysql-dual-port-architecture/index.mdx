@@ -1,0 +1,445 @@
+---
+slug: "ivorysql-dual-port-architecture"
+title: "One Instance, Two Ports: A Deep Dive into IvorySQL’s Dual-Port Architecture"
+date: "2026-12-07"
+author: "吴亮"
+category: "IvorySQL"
+image: "/images/blog/covers/ivorysql-dual-port-architecture.webp"
+tags: ["IvorySQL", "Oracle Compatibility", "Dual-Port Architecture"]
+description: "Tests of how one IvorySQL instance serves two default connection modes on ports 5432 and 1521, and where the boundaries of cross-mode access lie."
+---
+
+In evaluating IvorySQL's Oracle compatibility, one design choice stands out. A single database instance can listen on ports 5432 and 1521 at the same time, providing default connection entry points for PostgreSQL mode and Oracle compatibility mode, respectively.
+
+Does that mean IvorySQL runs two databases internally? Do connections to the two ports see the same data? Can a table or function created through one port be accessed through the other? Which port should existing PostgreSQL tools connect to?
+
+This article examines the listening ports, parser selection, SQL compatibility, data sharing, and function calls through hands-on tests. The goal is to understand how IvorySQL's dual-port architecture works and what it offers for Oracle database migration.
+
+> **Test environment.** The original experiment ran on IvorySQL 5.6 (PostgreSQL 18.6), using an instance with Oracle compatibility enabled and the default ports 5432 and 1521. The results are from the original test record, with some outputs excerpted. Changes in other versions are called out separately.
+
+## 1. One instance listening on two ports
+
+First, distinguish the initialization mode of the database cluster from the compatibility mode of a connection session.
+
+When initializing the data directory, IvorySQL lets you choose the mode with the `-m` option to `initdb`.
+
+- `initdb -m oracle` initializes the cluster in Oracle compatibility mode. This is the default and supports the dual-port architecture.
+- `initdb -m pg` initializes the cluster in PostgreSQL mode. It provides only the PostgreSQL listener and does not enable Oracle compatibility.
+
+At the operating system level, the listeners in the test environment appeared as follows.
+
+```text
+LISTEN     0      200    127.0.0.1:1521   users:(("postgres",pid=3563,fd=9))
+LISTEN     0      200    127.0.0.1:5432   users:(("postgres",pid=3563,fd=7))
+```
+
+Both ports have process ID `3563`, with file descriptors `9` and `7`, respectively. A single PostgreSQL parent server process, the postmaster, manages both listening sockets. Once a client connects, a backend process still handles the requests for its session.
+
+The two listeners are configured through different GUC (Grand Unified Configuration) parameters.
+
+```sql
+SHOW port;
+SHOW ivorysql.port;
+```
+
+The results were:
+
+```text
+ port
+------
+ 5432
+(1 row)
+
+ ivorysql.port
+---------------
+ 1521
+(1 row)
+```
+
+`port` is the native PostgreSQL listener setting. `ivorysql.port` configures the listener IvorySQL adds for Oracle-compatible connections. Both parameters configure the instance, and their values were identical in the two test connections.
+
+Ports 5432 and 1521 are defaults and can be changed to suit the deployment.
+
+## 2. The two parsers behind the two ports
+
+The port determines the initial entry point. The `ivorysql.compatible_mode` session parameter controls SQL parsing and compatibility behavior.
+
+Connect through each default port and run:
+
+```sql
+SHOW ivorysql.compatible_mode;
+```
+
+On port 5432, the result was:
+
+```text
+ ivorysql.compatible_mode
+--------------------------
+ pg
+(1 row)
+```
+
+On port 1521, the result was:
+
+```text
+ ivorysql.compatible_mode
+--------------------------
+ oracle
+(1 row)
+```
+
+In the original experiment, running the `\parser` metacommand in IvorySQL's `psql` client also returned `PG parser.` and `Oracle parser.`, respectively, in line with the defaults for the two ports. The client-side parsing state in `psql` and the server-side compatibility mode are separate mechanisms. Check that they agree when switching modes manually.
+
+IvorySQL retains the PostgreSQL parser and adds a separate Oracle-compatible parser to reduce grammar conflicts between the two SQL dialects. The server selects a parsing path based on the session's compatibility mode, then uses the shared database engine and query-processing framework.
+
+The connection port sets a default mode that can be changed. On an instance with Oracle compatibility enabled, a session connected through port 5432 can run the following command, as described in the official documentation.
+
+```sql
+SET ivorysql.compatible_mode = oracle;
+```
+
+This changes the server-side mode for the current session. If you use `psql` to run statements such as Oracle-style anonymous blocks, make sure the client's statement splitting agrees with the server mode.
+
+Changing the session mode leaves the data directory's initialization mode and the instance's listening ports as they were.
+
+The default connection paths work as follows.
+
+```text
+  PostgreSQL-style application     Oracle-style SQL application
+                │                                │
+       PostgreSQL protocol              PostgreSQL protocol
+                │                                │
+             Port 5432                        Port 1521
+                │                                │
+      Default PostgreSQL mode       Default Oracle compatibility mode
+                │                                │
+            PG Parser                       Oracle Parser
+                │                                │
+                └────────────────┬───────────────┘
+                                 │
+                     Shared query processing
+                   Rewrite, optimize, and execute
+                                 │
+                 Shared transactions, WAL, locks,
+                            and storage
+                                 │
+                   Databases and system catalogs
+```
+
+*IvorySQL's dual-port and dual-parser architecture. The diagram shows default connection paths.*
+
+The two ports share storage, transactions, WAL, and lock management in the database core. They differ mainly in their default compatibility modes and the resulting behavior of SQL parsing, data types, built-in functions, procedural languages, and some aspects of statement execution.
+
+## 3. How the two SQL dialects coexist in Oracle compatibility mode
+
+### 1. Oracle-style SQL syntax
+
+First, connect through the default port 1521 to test Oracle-style table creation, data types, defaults, and built-in functions in Oracle compatibility mode.
+
+```sql
+CREATE TABLE emp (
+    id NUMBER(10),
+    name VARCHAR2(50),
+    hire_date DATE DEFAULT SYSDATE
+);
+
+INSERT INTO emp(id, name) VALUES (1, 'alice');
+
+SELECT * FROM emp;
+
+SELECT NVL(NULL, 'fallback') AS nvl_test FROM DUAL;
+```
+
+The table creation and insert succeeded. Here is part of the original query output.
+
+```text
+ id | name  | hire_date
+----+-------+------------
+  1 | alice | 2026-11-18
+(1 row)
+
+ nvl_test
+----------
+ fallback
+(1 row)
+```
+
+The test verified common Oracle-compatible features including `NUMBER`, `VARCHAR2`, `SYSDATE`, `NVL`, and `DUAL`. The value of `hire_date` depends on the date of the test and the session's display settings.
+
+### 2. Oracle-style anonymous blocks and PL/iSQL
+
+IvorySQL provides Oracle PL/SQL compatibility through PL/iSQL in addition to supporting Oracle-style SQL syntax.
+
+The original experiment reported an error when running an Oracle-style anonymous block that called an output package. The relevant error context is shown below.
+
+```sql
+DECLARE
+  v_cnt NUMBER;
+BEGIN
+  SELECT count(*) INTO v_cnt FROM emp;
+  DBMS_OUTPUT.PUT_LINE('emp rows: ' || v_cnt);
+  INSERT INTO emp(id, name) VALUES (v_cnt + 10, 'from-block');
+END;
+/
+```
+
+```text
+CONTEXT:  PL/iSQL function inline_code_block line 5 at CALL
+```
+
+The block reached the PL/iSQL execution path, but the error context alone is insufficient to determine the cause. The original experiment then replaced the package call with `RAISE NOTICE` as shown below.
+
+```sql
+DECLARE
+    v_cnt NUMBER;
+BEGIN
+    SELECT count(*) INTO v_cnt FROM sales;
+    RAISE NOTICE 'sales rows: %', v_cnt;
+END;
+/
+```
+
+The `sales` table must already exist. The original record included neither its definition nor the complete output of the revised block. This excerpt shows the change made to the block. The test record is insufficient to verify that the revised block completed successfully.
+
+IvorySQL 6.0 adds support for the built-in `DBMS_OUTPUT` package, improving compatibility with Oracle-style procedural code. Consult the documentation for the version you are using to test the relevant output operations.
+
+### 3. Does native PostgreSQL syntax still work?
+
+Still using the default Oracle compatibility mode on port 1521, test several common PostgreSQL SQL constructs.
+
+```sql
+SELECT id::text FROM emp LIMIT 1;
+
+SELECT * FROM emp LIMIT 1;
+
+INSERT INTO emp(id, name)
+VALUES (2, 'bob') ON CONFLICT DO NOTHING;
+
+INSERT INTO emp(id, name)
+VALUES (3, 'carol') RETURNING id;
+```
+
+The original record shows that none of these statements returned an error. Some of the output is shown below.
+
+```text
+ id
+----
+ 1
+(1 row)
+
+INSERT 0 1
+
+ id
+----
+ 3
+(1 row)
+
+INSERT 0 1
+```
+
+Oracle compatibility mode processed the Oracle-style forms and retained support for the tested PostgreSQL constructs, including `::` casts, `LIMIT`, `ON CONFLICT`, and `RETURNING`.
+
+The `ON CONFLICT DO NOTHING` test verifies that the statement can run. The example table has no unique constraint, so the test did not exercise a uniqueness conflict.
+
+The tests cover only the PostgreSQL syntax shown. Some syntax, extensions, and execution semantics may still differ by mode and should be tested against the actual workload.
+
+## 4. Accessing the same data through both ports
+
+The two connection entry points share the same underlying data.
+
+In the default Oracle compatibility mode on port 1521, create a table and insert a row.
+
+```sql
+CREATE TABLE shared_t (
+    id NUMBER,
+    note VARCHAR2(30)
+);
+
+INSERT INTO shared_t VALUES (1, 'created-on-1521');
+```
+
+Then connect to the same database in the same instance through port 5432 and query the table in the default PostgreSQL mode.
+
+```sql
+SELECT * FROM shared_t;
+```
+
+The query returned:
+
+```text
+ id |      note
+----+-----------------
+  1 | created-on-1521
+(1 row)
+```
+
+A PostgreSQL-mode session could read both the table and the row created in Oracle compatibility mode.
+
+This test verifies visibility from a write in Oracle compatibility mode to a read in PostgreSQL mode. Because both modes share the underlying database, access still follows normal database permissions, schema resolution, transaction isolation, and visibility rules. Writes in the opposite direction and cross-mode operations with other types need further testing with the specific SQL involved.
+
+Architecturally, the two modes need no separate storage or cross-database synchronization. Physical backup and recovery also operate on the one instance regardless of its two listening ports.
+
+## 5. Do Oracle-compatible objects still exist in PostgreSQL mode?
+
+Next, try common Oracle-style data types and functions directly through port 5432 in its default PostgreSQL mode.
+
+```sql
+CREATE TABLE ora_style (id NUMBER(10), name VARCHAR2(50));
+
+SELECT SYSDATE FROM DUAL;
+
+SELECT NVL(NULL, 'fallback') AS nvl_test;
+```
+
+The original record shows the following errors, excerpted here.
+
+```text
+ERROR:  type "number" does not exist
+
+ERROR:  relation "dual" does not exist
+
+ERROR:  function nvl(unknown, unknown) does not exist
+```
+
+The Oracle-compatible objects still exist in the same instance. In the default PostgreSQL mode and name-resolution environment used in this experiment, these unqualified Oracle-style forms could not be parsed successfully or resolved to the corresponding objects.
+
+In the port 5432 session, run `\d public.shared_t` to inspect the table from the previous section. The output included:
+
+```text
+                     Table "public.shared_t"
+ Column |          Type          | Collation | Nullable | Default
+--------+------------------------+-----------+----------+---------
+ id     | sys.number             |           |          |
+ note   | sys.oravarcharbyte(30) |           |          |
+```
+
+In this experiment, `NUMBER` and `VARCHAR2` declared in Oracle compatibility mode corresponded to `sys.number` and `sys.oravarcharbyte`, respectively. These compatible types are objects in the system catalogs and remain present when a session uses a different parser.
+
+Next, try creating a table in PostgreSQL mode with fully schema-qualified names.
+
+```sql
+CREATE TABLE ora_via_sys (
+    id sys.number(10),
+    name sys.oravarcharbyte(50)
+);
+```
+
+The table was created successfully in the original experiment. Its structure was reported as follows.
+
+```text
+                     Table "public.ora_via_sys"
+ Column |          Type          | Collation | Nullable | Default
+--------+------------------------+-----------+----------+---------
+ id     | sys.number(10,0)       |           |          |
+ name   | sys.oravarcharbyte(50) |           |          |
+```
+
+In this test environment, some Oracle-compatible types could be used in PostgreSQL mode with explicit schema qualification. Other Oracle-compatible syntax and objects may behave differently, even with a schema prefix.
+
+The original test also found `sysdate` in the `sys` schema and `decode` in `pg_catalog`, but found no ordinary function named `nvl`. This suggests that NVL may be handled differently from an ordinary SQL function. Confirming its parsing, type handling, and execution would require checking the source code for the version in use.
+
+To determine whether an Oracle-compatible feature works in PostgreSQL mode, check whether the database object exists, whether its name resolves, and whether the current mode supports the syntax and execution behavior.
+
+## 6. Cross-mode function calls with PL/iSQL and PL/pgSQL
+
+Sharing tables and data does not guarantee that all stored procedures and functions can be called in both modes.
+
+The original experiment had two pre-created test functions: `hello_ora` in PL/iSQL and `hello_pg` in PL/pgSQL. The calls below come from the original record. The function definitions were not included, so these excerpts are insufficient to reproduce the entire experiment.
+
+First, call the PL/iSQL function through port 5432 in its default PostgreSQL mode.
+
+```sql
+SELECT hello_ora('caller-on-5432');
+```
+
+The server returned:
+
+```text
+ERROR:  when ivorysql.compatible_mode is pg, can't execute a plisql procedural-language function
+```
+
+The error states that the PL/iSQL function cannot be executed directly when `ivorysql.compatible_mode` is `pg`.
+
+Then connect through port 1521 in its default Oracle compatibility mode and call the existing PL/pgSQL function.
+
+```sql
+SELECT hello_pg('caller-on-1521');
+```
+
+The call succeeded in the original experiment and returned:
+
+```text
+                 hello_pg
+------------------------------------------
+ hi, caller-on-1521 (compiled by plpgsql)
+(1 row)
+```
+
+These tests show a boundary for cross-mode procedural language calls. The PL/pgSQL function tested here worked in Oracle compatibility mode, while ordinary calls to the PL/iSQL function were restricted by the session mode.
+
+The restriction depends on the session's compatibility mode. On an instance with Oracle compatibility enabled, you can also try connecting through port 5432, switching modes, and calling the function.
+
+```sql
+SET ivorysql.compatible_mode = oracle;
+SELECT hello_ora('caller-on-5432');
+```
+
+This is an additional test based on the documented mode-switching mechanism. It was not performed in the original experiment. Whether a particular function runs depends on its definition, dependent objects, and session settings.
+
+## 7. What the dual-port architecture offers
+
+The experiments and the official architecture describe these characteristics of the two default connection modes.
+
+| Feature | PostgreSQL mode | Oracle compatibility mode |
+| --- | --- | --- |
+| Default connection port | 5432 | 1521 |
+| Server-side SQL parser | PG Parser | Oracle Parser |
+| Native PostgreSQL SQL | Supported | Many constructs supported, with mode-specific differences |
+| Oracle-compatible SQL | Oracle-compatible parsing is disabled by default | Supports various Oracle-style constructs |
+| PL/pgSQL | Supported | The example in this article worked. Test individual functions. |
+| PL/iSQL | Ordinary direct calls are restricted | Supported. Test compatibility for each use case. |
+| Data access | Shares database objects and data in the same instance | Shares database objects and data in the same instance |
+| Wire protocol | PostgreSQL protocol | PostgreSQL protocol |
+
+*This comparison assumes an instance with Oracle compatibility enabled and the default session mode for each port.*
+
+### 1. Default entry points for two SQL dialects
+
+Port 5432 is PostgreSQL's default listener port, and port 1521 is a common default for Oracle Database. Using these defaults gives users a clear way to distinguish the PostgreSQL and Oracle-compatible entry points.
+
+Both IvorySQL listeners use the PostgreSQL client/server protocol. The shared port number with Oracle Database does not imply protocol compatibility. Oracle-native clients, the Oracle JDBC Thin driver, and TNS connections cannot connect by changing only an IP address or port number. A migration needs drivers compatible with IvorySQL and validation of connection methods and application interfaces.
+
+### 2. Making phased migration simpler
+
+Oracle migrations often proceed in stages. Application modules differ in their dependence on Oracle syntax, data types, and procedural languages.
+
+With two default entry points, modules already adapted to PostgreSQL can use PostgreSQL mode first. Modules that still need supported Oracle-compatible features can use Oracle compatibility mode.
+
+When the modules use the same database, supporting the two dialects does not require two database deployments or cross-database synchronization. This gives teams more flexibility in phased migration, application changes, and compatibility testing.
+
+Changing the connection port or session mode does not complete an application migration or roll back service or data changes. A real migration still requires testing SQL compatibility, driver interfaces, data types, procedural languages, and transaction behavior, along with a cutover and rollback plan.
+
+### 3. Keeping access to the PostgreSQL ecosystem
+
+IvorySQL is built on PostgreSQL, and its default port 5432 provides a familiar connection point for PostgreSQL applications and operational tools. Drivers, backup tools, monitoring collectors, and extensions can be adapted and tested from that starting point.
+
+Whether a specific tool or extension works as-is depends on its version, dependencies, permissions, and compatibility mode. This article did not specifically test `pg_basebackup`, `pg_stat_statements`, or Prometheus Exporter. Consult the official support list and test the tools needed for your deployment.
+
+## Conclusion
+
+IvorySQL's dual-port architecture provides default entry points for PostgreSQL mode and Oracle compatibility mode on a shared database engine. Two parsers and related compatibility mechanisms allow the instance to handle both SQL dialects.
+
+The tests verified that the same postmaster manages both listening ports, that the default session modes differ, that certain PostgreSQL constructs run in Oracle compatibility mode, and that Oracle-compatible objects and data can be accessed across modes. The procedural language tests also demonstrated some of the limits of cross-mode calls.
+
+This architecture preserves the PostgreSQL engine and ecosystem while adding a separate processing path for Oracle compatibility. Supporting both SQL dialects in one instance gives teams more options for Oracle database migration and phased application changes.
+
+## References
+
+- [IvorySQL 5.6 Release Notes](https://docs.ivorysql.org/en/ivorysql-doc/v5.6/1)
+- [IvorySQL 5.6 Dual-Mode Design](https://docs.ivorysql.org/en/ivorysql-doc/v5.6/7.4)
+- [IvorySQL Architecture](https://docs.ivorysql.org/en/ivorysql-doc/v5.3/7.1.html)
+- [IvorySQL Dual-Parser Framework](https://docs.ivorysql.org/en/ivorysql-doc/v5.1/6.1.1.html)
+- [IvorySQL 6.0 Quick Start](https://docs.ivorysql.org/en/ivorysql-doc/v6.0/getting-started/quick_start)
+- [IvorySQL 6.0 Release Announcement](https://ivorysql.org/news/ivorysql-v6-0-released)
+- [IvorySQL Mailing List: Oracle Client Connections](https://lists.ivorysql.org/hyperkitty/list/hackers%40ivorysql.org/thread/BCLSOLK5O3WRFTVEMVKV2OV2KQQHREXN/)
+- [Migrating Oracle to IvorySQL: How Much Code Can You Really Save?](https://ivorysql.org/blog/oracle-to-ivorysql-code-reduction)
