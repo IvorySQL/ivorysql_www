@@ -20,6 +20,7 @@ const CONTRIBUTORS_BY_YEAR: Record<number, string[]> = {
     "elodiefb",
     "enkilee",
     "fiyo",
+    "Fu-Chao",
     "gaoxueyu",
     "ghost",
     "goeason-world",
@@ -36,6 +37,7 @@ const CONTRIBUTORS_BY_YEAR: Record<number, string[]> = {
     "liketoochao",
     "lispking",
     "Liu-Huayang",
+    "Liu-Zhilong",
     "liujinyang-highgo",
     "liuxiaohui",
     "liyuan",
@@ -76,6 +78,7 @@ const CONTRIBUTORS_BY_YEAR: Record<number, string[]> = {
     "xinjie-lyu",
     "xuhuicai",
     "Xu-Fugui",
+    "Yang-Xiangbo",
     "Yang-Yu",
     "yasir-hussain-shah",
     "yes7rose",
@@ -182,7 +185,7 @@ export type ContributorRole =
   | "Contributor";
 
 export type ContributorHighlight = {
-  type: "pr" | "commit" | "issue" | "blog";
+  type: "pr" | "commit" | "issue" | "blog" | "event";
   ref: string;
   title: string;
   url: string;
@@ -322,8 +325,23 @@ const CONTRIBUTOR_OVERRIDES: Record<string, ContributorOverride> = {
   wuliang: { name: "Wu Liang", github: null },
   yangyu: { name: "Yang Yu", github: null },
   cuipeng: { name: "Cui Peng", github: null },
+  fuchao: {
+    name: "Fu Chao",
+    github: null,
+    searchAliases: ["付超", "Fu Chao"],
+  },
   laizhiming: { name: "Lai Zhiming", github: null },
+  liuzhilong: {
+    name: "Liu Zhilong",
+    github: null,
+    searchAliases: ["刘智龙", "Liu Zhilong"],
+  },
   xufugui: { name: "Xu Fugui", github: null },
+  yangxiangbo: {
+    name: "Yang Xiangbo",
+    github: null,
+    searchAliases: ["杨向博", "Nickyoung", "Yang Xiangbo"],
+  },
 };
 
 function normalizeContributorId(value: string): string {

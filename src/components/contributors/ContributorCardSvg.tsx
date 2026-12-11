@@ -729,7 +729,9 @@ export function ContributorCardBackSvg({
                     ? `ISSUE ${item.ref}`
                     : item.type === "blog"
                       ? "BLOG"
-                      : `COMMIT ${item.ref}`;
+                      : item.type === "event"
+                        ? "EVENT"
+                        : `COMMIT ${item.ref}`;
               return (
                 <g key={`${item.ref}-${idx}`}>
                   <text
