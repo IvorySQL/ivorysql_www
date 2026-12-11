@@ -185,7 +185,9 @@ export const EVANGELISTS_2026: EvangelistDefinition[] = [
     tier: "community",
     points: 245,
     qualifiedDate: "2026-07-29",
-    authorAliases: ["付超", "Fu Chao"],
+    github: "liketoochao",
+    avatarSrc: "/images/contributors/avatars/liketoochao.png",
+    authorAliases: ["付超", "Fu Chao", "liketoochao"],
     eventSlugs: [
       "event-202615",
       "event-202614",

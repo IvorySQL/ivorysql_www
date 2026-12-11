@@ -20,7 +20,6 @@ const CONTRIBUTORS_BY_YEAR: Record<number, string[]> = {
     "elodiefb",
     "enkilee",
     "fiyo",
-    "Fu-Chao",
     "gaoxueyu",
     "ghost",
     "goeason-world",
@@ -325,12 +324,12 @@ const CONTRIBUTOR_OVERRIDES: Record<string, ContributorOverride> = {
   wuliang: { name: "Wu Liang", github: null },
   yangyu: { name: "Yang Yu", github: null },
   cuipeng: { name: "Cui Peng", github: null },
-  fuchao: {
-    name: "Fu Chao",
-    github: null,
-    searchAliases: ["付超", "Fu Chao"],
-  },
   laizhiming: { name: "Lai Zhiming", github: null },
+  liketoochao: {
+    name: "Fu Chao",
+    github: "liketoochao",
+    searchAliases: ["付超", "Fu Chao", "liketoochao"],
+  },
   liuzhilong: {
     name: "Liu Zhilong",
     github: null,

@@ -47,9 +47,12 @@ describe("evangelists & contributor card linking", () => {
     expect(shang?.highlights.filter((h) => h.type === "blog").length).toBe(2);
     expect(shang?.highlights.filter((h) => h.type === "event").length).toBe(8);
 
-    const fuchao = getEnrichedContributorBySlug("zh", "fuchao");
+    const fuchao = getEnrichedContributorBySlug("zh", "liketoochao");
+    expect(fuchao?.name).toBe("Fu Chao");
+    expect(fuchao?.stats.issues).toBe(2);
     expect(fuchao?.highlights.filter((h) => h.type === "blog").length).toBe(2);
     expect(fuchao?.highlights.filter((h) => h.type === "event").length).toBe(5);
+    expect(fuchao?.stats.total).toBe(9);
 
     const yangxiangbo = getEnrichedContributorBySlug("zh", "yangxiangbo");
     expect(yangxiangbo?.highlights.filter((h) => h.type === "blog").length).toBe(2);
