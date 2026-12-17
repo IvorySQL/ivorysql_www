@@ -1,5 +1,5 @@
 {
-  "fetchedAt": "2026-12-10T16:20:28.165Z",
+  "fetchedAt": "2026-12-16T13:08:34.780Z",
   "repos": [
     "IvorySQL/IvorySQL",
     "IvorySQL/age",
@@ -297,7 +297,7 @@
       "qualified": true,
       "since": "2025-05-28",
       "firstSha": "0081dc1",
-      "commits": 125,
+      "commits": 128,
       "prs": 0,
       "issues": 0,
       "years": [
@@ -305,6 +305,30 @@
         2025
       ],
       "highlights": [
+        {
+          "type": "commit",
+          "ref": "6ee2fb6",
+          "title": "docs: Regenerate documentation (cn) from IvorySQL/ivorysql_docs commit f016c2d8a5ccfcaf5ee3a96d2d8ee8369cb51a96",
+          "url": "https://github.com/IvorySQL/ivorysql_web/commit/6ee2fb6dedc180cb8bba6c80088296218c9a30b7",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/ivorysql_web"
+        },
+        {
+          "type": "commit",
+          "ref": "4bc7d88",
+          "title": "docs: Regenerate documentation (en) from IvorySQL/ivorysql_docs commit f016c2d8a5ccfcaf5ee3a96d2d8ee8369cb51a96",
+          "url": "https://github.com/IvorySQL/ivorysql_web/commit/4bc7d880eea3acda428e7c0f8e6c34d426af4638",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/ivorysql_web"
+        },
+        {
+          "type": "commit",
+          "ref": "1a0d76d",
+          "title": "docs: Regenerate documentation (html) from IvorySQL/ivorysql_docs commit f016c2d8a5ccfcaf5ee3a96d2d8ee8369cb51a96",
+          "url": "https://github.com/IvorySQL/ivorysql_web/commit/1a0d76d4ad3f854726cf3ed79829123e99910d19",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/ivorysql_web"
+        },
         {
           "type": "commit",
           "ref": "7617996",
@@ -342,30 +366,6 @@
           "ref": "3c84918",
           "title": "docs: Regenerate documentation (en) from IvorySQL/ivorysql_docs commit 83ed010b3dd7ce6d7b16e1cbddbf59077d409cc0",
           "url": "https://github.com/IvorySQL/ivorysql_web/commit/3c84918778413460962d7e71be2eca0b5fee7cb3",
-          "date": "2026-12-04",
-          "repo": "IvorySQL/ivorysql_web"
-        },
-        {
-          "type": "commit",
-          "ref": "e021c73",
-          "title": "docs: Regenerate documentation (html) from IvorySQL/ivorysql_docs commit 83ed010b3dd7ce6d7b16e1cbddbf59077d409cc0",
-          "url": "https://github.com/IvorySQL/ivorysql_web/commit/e021c7330ad7c0319f8898cf2c9d5fab92f254d0",
-          "date": "2026-12-04",
-          "repo": "IvorySQL/ivorysql_web"
-        },
-        {
-          "type": "commit",
-          "ref": "c058312",
-          "title": "docs: Regenerate documentation (cn) from IvorySQL/ivorysql_docs commit 5b40f5841d915871670687b4e6f548b312c2323d",
-          "url": "https://github.com/IvorySQL/ivorysql_web/commit/c058312c919c6129deee2a618dfdc433f629f64a",
-          "date": "2026-12-04",
-          "repo": "IvorySQL/ivorysql_web"
-        },
-        {
-          "type": "commit",
-          "ref": "f273513",
-          "title": "docs: Regenerate documentation (en) from IvorySQL/ivorysql_docs commit 5b40f5841d915871670687b4e6f548b312c2323d",
-          "url": "https://github.com/IvorySQL/ivorysql_web/commit/f273513e8da96c69a89e34e05d6bf979ad8c8f6c",
           "date": "2026-12-04",
           "repo": "IvorySQL/ivorysql_web"
         }
@@ -1304,8 +1304,8 @@
       "qualified": true,
       "since": "2024-01-18",
       "firstSha": "cac2fb5",
-      "commits": 426,
-      "prs": 106,
+      "commits": 430,
+      "prs": 107,
       "issues": 57,
       "years": [
         2026,
@@ -1313,6 +1313,14 @@
         2024
       ],
       "highlights": [
+        {
+          "type": "pr",
+          "ref": "#659",
+          "title": "add PG 19 new feature example doc from Noriyoshi Shinoda",
+          "url": "https://github.com/IvorySQL/ivorysql_docs/pull/659",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/ivorysql_docs"
+        },
         {
           "type": "pr",
           "ref": "#650",
@@ -1366,14 +1374,6 @@
           "ref": "#369",
           "title": "add doc for ROWNUM feature",
           "url": "https://github.com/IvorySQL/ivorysql_docs/pull/369",
-          "date": "2026-11-30",
-          "repo": "IvorySQL/ivorysql_docs"
-        },
-        {
-          "type": "pr",
-          "ref": "#359",
-          "title": "add doc for TYPE AS OBJECT",
-          "url": "https://github.com/IvorySQL/ivorysql_docs/pull/359",
           "date": "2026-11-30",
           "repo": "IvorySQL/ivorysql_docs"
         }
@@ -2592,14 +2592,22 @@
       "qualified": true,
       "since": "2025-04-01",
       "firstSha": "41c337f",
-      "commits": 40,
-      "prs": 13,
-      "issues": 1,
+      "commits": 41,
+      "prs": 14,
+      "issues": 2,
       "years": [
         2026,
         2025
       ],
       "highlights": [
+        {
+          "type": "pr",
+          "ref": "#4033",
+          "title": "Fix outdated PostgreSQL and IvorySQL version output on master",
+          "url": "https://github.com/IvorySQL/IvorySQL/pull/4033",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/IvorySQL"
+        },
         {
           "type": "pr",
           "ref": "#24",
@@ -2655,14 +2663,6 @@
           "url": "https://github.com/IvorySQL/ivory-cloud/pull/12",
           "date": "2025-12-19",
           "repo": "IvorySQL/ivory-cloud"
-        },
-        {
-          "type": "pr",
-          "ref": "#10",
-          "title": "Ivyc rel 5.1 stable",
-          "url": "https://github.com/IvorySQL/ivory-cloud-web/pull/10",
-          "date": "2025-12-19",
-          "repo": "IvorySQL/ivory-cloud-web"
         }
       ]
     },
@@ -2773,6 +2773,53 @@
       "issues": 0,
       "years": [],
       "highlights": []
+    },
+    "david-fang-finance": {
+      "login": "David-Fang-Finance",
+      "avatarUrl": "/images/contributors/avatars/david-fang-finance.png",
+      "qualified": true,
+      "since": "2026-12-12",
+      "firstSha": null,
+      "commits": 0,
+      "prs": 0,
+      "issues": 4,
+      "years": [
+        2026
+      ],
+      "highlights": [
+        {
+          "type": "issue",
+          "ref": "#3901",
+          "title": "Support the local radix element X in Oracle timestamp formats",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/3901",
+          "date": "2026-12-13",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#3874",
+          "title": "Avoid computing unused submatch offsets in Oracle REGEXP_COUNT",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/3874",
+          "date": "2026-12-12",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#3872",
+          "title": "Support TO_UTC_TIMESTAMP_TZ for ISO 8601 input in Oracle mode",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/3872",
+          "date": "2026-12-12",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#3870",
+          "title": "Speed up UTL_MATCH edit distance for 8–64 byte patterns with Myers' algorithm",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/3870",
+          "date": "2026-12-12",
+          "repo": "IvorySQL/IvorySQL"
+        }
+      ]
     },
     "david-rowley": {
       "login": "david-rowley",
@@ -3476,17 +3523,9 @@
         },
         {
           "type": "issue",
-          "ref": "#3123",
-          "title": "Oracle (+) join rewrite crashes when a subquery is re-analyzed by an outer rewrite",
-          "url": "https://github.com/IvorySQL/IvorySQL/issues/3123",
-          "date": "2026-11-09",
-          "repo": "IvorySQL/IvorySQL"
-        },
-        {
-          "type": "issue",
-          "ref": "#3124",
-          "title": "Oracle (+) predicates that belong to no outer join are silently accepted instead of raising ORA-01719",
-          "url": "https://github.com/IvorySQL/IvorySQL/issues/3124",
+          "ref": "#3127",
+          "title": "UTL_FILE.PUTF rejects multi-line formats whose individual lines fit max_linesize",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/3127",
           "date": "2026-11-09",
           "repo": "IvorySQL/IvorySQL"
         },
@@ -3500,9 +3539,17 @@
         },
         {
           "type": "issue",
-          "ref": "#3127",
-          "title": "UTL_FILE.PUTF rejects multi-line formats whose individual lines fit max_linesize",
-          "url": "https://github.com/IvorySQL/IvorySQL/issues/3127",
+          "ref": "#3123",
+          "title": "Oracle (+) join rewrite crashes when a subquery is re-analyzed by an outer rewrite",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/3123",
+          "date": "2026-11-09",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#3124",
+          "title": "Oracle (+) predicates that belong to no outer join are silently accepted instead of raising ORA-01719",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/3124",
           "date": "2026-11-09",
           "repo": "IvorySQL/IvorySQL"
         }
@@ -3645,14 +3692,22 @@
       "qualified": true,
       "since": "2025-01-06",
       "firstSha": "493624d",
-      "commits": 195,
-      "prs": 103,
+      "commits": 196,
+      "prs": 104,
       "issues": 13,
       "years": [
         2026,
         2025
       ],
       "highlights": [
+        {
+          "type": "pr",
+          "ref": "#57",
+          "title": "content: add bilingual IvorySQL architecture blogs",
+          "url": "https://github.com/IvorySQL/ivorysql_www/pull/57",
+          "date": "2026-12-11",
+          "repo": "IvorySQL/ivorysql_www"
+        },
         {
           "type": "pr",
           "ref": "#56",
@@ -3708,14 +3763,6 @@
           "url": "https://github.com/IvorySQL/ivorysql_www/pull/48",
           "date": "2026-12-04",
           "repo": "IvorySQL/ivorysql_www"
-        },
-        {
-          "type": "pr",
-          "ref": "#44",
-          "title": "Event updates 20261130",
-          "url": "https://github.com/IvorySQL/ivorysql_www/pull/44",
-          "date": "2026-12-01",
-          "repo": "IvorySQL/ivorysql_www"
         }
       ]
     },
@@ -3727,11 +3774,20 @@
       "firstSha": null,
       "commits": 0,
       "prs": 0,
-      "issues": 1,
+      "issues": 2,
       "years": [
+        2026,
         2025
       ],
       "highlights": [
+        {
+          "type": "issue",
+          "ref": "#4080",
+          "title": "IvorySQL 6 breaks pgvector builds by changing the plan_create_index_workers() signature",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4080",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/IvorySQL"
+        },
         {
           "type": "issue",
           "ref": "#799",
@@ -3845,6 +3901,29 @@
       "years": [],
       "highlights": []
     },
+    "flyfish-6666": {
+      "login": "Flyfish-6666",
+      "avatarUrl": "/images/contributors/avatars/flyfish-6666.png",
+      "qualified": true,
+      "since": "2026-12-14",
+      "firstSha": null,
+      "commits": 0,
+      "prs": 0,
+      "issues": 1,
+      "years": [
+        2026
+      ],
+      "highlights": [
+        {
+          "type": "issue",
+          "ref": "#4050",
+          "title": "TO_TIMESTAMP reads an explicit 12:38 AM as noon in both compatibility modes",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4050",
+          "date": "2026-12-14",
+          "repo": "IvorySQL/IvorySQL"
+        }
+      ]
+    },
     "flyingbeecd": {
       "login": "flyingbeecd",
       "avatarUrl": "/images/contributors/avatars/flyingbeecd.png",
@@ -3938,8 +4017,8 @@
       "qualified": true,
       "since": "2023-08-09",
       "firstSha": "2a45608",
-      "commits": 1003,
-      "prs": 126,
+      "commits": 1020,
+      "prs": 129,
       "issues": 75,
       "years": [
         2026,
@@ -3948,6 +4027,30 @@
         2023
       ],
       "highlights": [
+        {
+          "type": "pr",
+          "ref": "#279",
+          "title": "Docs: Automated update (cn) from IvorySQL/ivorysql_docs",
+          "url": "https://github.com/IvorySQL/ivorysql_web/pull/279",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/ivorysql_web"
+        },
+        {
+          "type": "pr",
+          "ref": "#278",
+          "title": "Docs: Automated update (en) from IvorySQL/ivorysql_docs",
+          "url": "https://github.com/IvorySQL/ivorysql_web/pull/278",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/ivorysql_web"
+        },
+        {
+          "type": "pr",
+          "ref": "#277",
+          "title": "Docs: Automated update (html) from IvorySQL/ivorysql_docs",
+          "url": "https://github.com/IvorySQL/ivorysql_web/pull/277",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/ivorysql_web"
+        },
         {
           "type": "pr",
           "ref": "#276",
@@ -3985,30 +4088,6 @@
           "ref": "#272",
           "title": "Docs: Automated update (en) from IvorySQL/ivorysql_docs",
           "url": "https://github.com/IvorySQL/ivorysql_web/pull/272",
-          "date": "2026-12-04",
-          "repo": "IvorySQL/ivorysql_web"
-        },
-        {
-          "type": "pr",
-          "ref": "#271",
-          "title": "Docs: Automated update (html) from IvorySQL/ivorysql_docs",
-          "url": "https://github.com/IvorySQL/ivorysql_web/pull/271",
-          "date": "2026-12-04",
-          "repo": "IvorySQL/ivorysql_web"
-        },
-        {
-          "type": "pr",
-          "ref": "#270",
-          "title": "Docs: Automated update (cn) from IvorySQL/ivorysql_docs",
-          "url": "https://github.com/IvorySQL/ivorysql_web/pull/270",
-          "date": "2026-12-04",
-          "repo": "IvorySQL/ivorysql_web"
-        },
-        {
-          "type": "pr",
-          "ref": "#269",
-          "title": "Docs: Automated update (en) from IvorySQL/ivorysql_docs",
-          "url": "https://github.com/IvorySQL/ivorysql_web/pull/269",
           "date": "2026-12-04",
           "repo": "IvorySQL/ivorysql_web"
         }
@@ -4577,14 +4656,46 @@
       "avatarUrl": "/images/contributors/avatars/happym51888.png",
       "qualified": true,
       "since": "2026-08-13",
-      "firstSha": "3b19b71",
-      "commits": 5,
-      "prs": 2,
-      "issues": 1,
+      "firstSha": "2cd96be",
+      "commits": 9,
+      "prs": 6,
+      "issues": 5,
       "years": [
         2026
       ],
       "highlights": [
+        {
+          "type": "pr",
+          "ref": "#3258",
+          "title": "plisql: remove unused plisql_check_dblink_available()",
+          "url": "https://github.com/IvorySQL/IvorySQL/pull/3258",
+          "date": "2026-12-11",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "pr",
+          "ref": "#3257",
+          "title": "psql: remove unused ora_psql_scan_reselect_sql_lexer()",
+          "url": "https://github.com/IvorySQL/IvorySQL/pull/3257",
+          "date": "2026-12-11",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "pr",
+          "ref": "#3261",
+          "title": "Remove duplicate #include lines",
+          "url": "https://github.com/IvorySQL/IvorySQL/pull/3261",
+          "date": "2026-12-11",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "pr",
+          "ref": "#3267",
+          "title": "Fix typos in IvorySQL comments and messages",
+          "url": "https://github.com/IvorySQL/IvorySQL/pull/3267",
+          "date": "2026-12-11",
+          "repo": "IvorySQL/IvorySQL"
+        },
         {
           "type": "pr",
           "ref": "#1578",
@@ -4603,10 +4714,18 @@
         },
         {
           "type": "issue",
-          "ref": "#1577",
-          "title": "Oracle test_ddl_deparse reports misspelled and inaccurate command names",
-          "url": "https://github.com/IvorySQL/IvorySQL/issues/1577",
-          "date": "2026-08-13",
+          "ref": "#3255",
+          "title": "PL/iSQL: plisql_check_dblink_available() is never called",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/3255",
+          "date": "2026-11-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#3254",
+          "title": "psql: ora_psql_scan_reselect_sql_lexer() is never called",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/3254",
+          "date": "2026-11-16",
           "repo": "IvorySQL/IvorySQL"
         }
       ]
@@ -5349,6 +5468,45 @@
           "title": "IvorySQL build in parallel is not working",
           "url": "https://github.com/IvorySQL/IvorySQL/issues/551",
           "date": "2023-11-01",
+          "repo": "IvorySQL/IvorySQL"
+        }
+      ]
+    },
+    "ikun4llm": {
+      "login": "ikun4llm",
+      "avatarUrl": "/images/contributors/avatars/ikun4llm.png",
+      "qualified": true,
+      "since": "2026-12-16",
+      "firstSha": null,
+      "commits": 0,
+      "prs": 0,
+      "issues": 3,
+      "years": [
+        2026
+      ],
+      "highlights": [
+        {
+          "type": "issue",
+          "ref": "#4151",
+          "title": "psql: remove unused orapsql_yyerror()",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4151",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4147",
+          "title": "psql: support SQL*Plus VAR[IABLE] and EXEC[UTE] abbreviations",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4147",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4127",
+          "title": "psql: unquoted VAR[IABLE] literals starting with non-identifier characters lose their first character",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4127",
+          "date": "2026-12-16",
           "repo": "IvorySQL/IvorySQL"
         }
       ]
@@ -6108,13 +6266,29 @@
       "qualified": true,
       "since": "2026-11-18",
       "firstSha": "06bd887",
-      "commits": 1,
-      "prs": 1,
+      "commits": 3,
+      "prs": 3,
       "issues": 8,
       "years": [
         2026
       ],
       "highlights": [
+        {
+          "type": "pr",
+          "ref": "#3673",
+          "title": "ivorysql_ora: dbtimezone test independent of the superuser name and auth",
+          "url": "https://github.com/IvorySQL/IvorySQL/pull/3673",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "pr",
+          "ref": "#3407",
+          "title": "ora_pg_regress: declare get_expectfile's file_type as const",
+          "url": "https://github.com/IvorySQL/IvorySQL/pull/3407",
+          "date": "2026-12-11",
+          "repo": "IvorySQL/IvorySQL"
+        },
         {
           "type": "pr",
           "ref": "#597",
@@ -6160,22 +6334,6 @@
           "ref": "#3414",
           "title": "Running \"make\" in contrib/ivorysql_ora installs instead of building",
           "url": "https://github.com/IvorySQL/IvorySQL/issues/3414",
-          "date": "2026-11-26",
-          "repo": "IvorySQL/IvorySQL"
-        },
-        {
-          "type": "issue",
-          "ref": "#3413",
-          "title": "USER_* views and SYS_CONTEXT fail for role names that are not plain lowercase identifiers",
-          "url": "https://github.com/IvorySQL/IvorySQL/issues/3413",
-          "date": "2026-11-26",
-          "repo": "IvorySQL/IvorySQL"
-        },
-        {
-          "type": "issue",
-          "ref": "#3412",
-          "title": "Oracle INTERVAL input silently truncates fields that do not fit in int (INTERVAL '4294967297' SECOND = 1 second)",
-          "url": "https://github.com/IvorySQL/IvorySQL/issues/3412",
           "date": "2026-11-26",
           "repo": "IvorySQL/IvorySQL"
         }
@@ -6805,6 +6963,29 @@
       "years": [],
       "highlights": []
     },
+    "kevin-y572": {
+      "login": "Kevin-Y572",
+      "avatarUrl": "/images/contributors/avatars/kevin-y572.png",
+      "qualified": true,
+      "since": "2026-12-12",
+      "firstSha": null,
+      "commits": 0,
+      "prs": 0,
+      "issues": 1,
+      "years": [
+        2026
+      ],
+      "highlights": [
+        {
+          "type": "issue",
+          "ref": "#3868",
+          "title": "pg_dump aborts with \"unrecognized sequence type: sys.number\" on NUMBER identity columns and sequences",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/3868",
+          "date": "2026-12-12",
+          "repo": "IvorySQL/IvorySQL"
+        }
+      ]
+    },
     "kgrittn": {
       "login": "kgrittn",
       "avatarUrl": null,
@@ -7110,25 +7291,73 @@
       "firstSha": null,
       "commits": 0,
       "prs": 0,
-      "issues": 2,
+      "issues": 38,
       "years": [
         2026
       ],
       "highlights": [
         {
           "type": "issue",
-          "ref": "#3712",
-          "title": "psql: psql_exec_pbe() heap buffer overflow, output truncation, and Ivyconn/semaphore leak on bind variables",
-          "url": "https://github.com/IvorySQL/IvorySQL/issues/3712",
-          "date": "2026-12-07",
+          "ref": "#4114",
+          "title": "ivorysql_ora: ora_utl_file_ftell() silently truncates >2GB file offsets and ignores ftell() errors",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4114",
+          "date": "2026-12-16",
           "repo": "IvorySQL/IvorySQL"
         },
         {
           "type": "issue",
-          "ref": "#3711",
-          "title": "initdb: Oracle superuser uppercase folding causes effective_user UAF and bypasses reserved pg_ prefix check",
-          "url": "https://github.com/IvorySQL/IvorySQL/issues/3711",
-          "date": "2026-12-07",
+          "ref": "#4113",
+          "title": "rowtypes: get_parameter_description() leaves NULL user_fctx in fn_extra on error, causing NULL dereference on FmgrInfo reuse",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4113",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4112",
+          "title": "sequence: nextval_internal() dereferences closed seqrel and released pgstuple in isScale cache path and skips last_used_seq",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4112",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4111",
+          "title": "view: make_view_invalid() stores unqualified table names, silently binding to wrong schema on recompilation",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4111",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4110",
+          "title": "view: make_view_invalid() drops WITH CHECK OPTION and WITH READ ONLY after recompilation",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4110",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4109",
+          "title": "plisql: package_body_doCompile() leaves poisoned PackageCache entry when plisql_check_subproc_define() fails",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4109",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4097",
+          "title": "dependency: reportDependentObjects() leaks viewObjects on early return",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4097",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4096",
+          "title": "objectaddress: getObjectIdentityParts() wraps package name in nested List*, causing type confusion and OOB read in pg_identify_object_as_address()",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4096",
+          "date": "2026-12-16",
           "repo": "IvorySQL/IvorySQL"
         }
       ]
@@ -9051,14 +9280,46 @@
       "qualified": true,
       "since": "2025-04-28",
       "firstSha": "bac3ba2",
-      "commits": 266,
-      "prs": 130,
+      "commits": 272,
+      "prs": 134,
       "issues": 11,
       "years": [
         2026,
         2025
       ],
       "highlights": [
+        {
+          "type": "pr",
+          "ref": "#4030",
+          "title": "Fix/oracle types and string functions master",
+          "url": "https://github.com/IvorySQL/IvorySQL/pull/4030",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "pr",
+          "ref": "#4069",
+          "title": "Fix/oracle types and string functions 6 stable",
+          "url": "https://github.com/IvorySQL/IvorySQL/pull/4069",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "pr",
+          "ref": "#4028",
+          "title": "Fix Oracle string function results and integer type display",
+          "url": "https://github.com/IvorySQL/IvorySQL/pull/4028",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "pr",
+          "ref": "#694",
+          "title": "Cherry pick postgres layout from 6.0 to master branch",
+          "url": "https://github.com/IvorySQL/ivorysql_docs/pull/694",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/ivorysql_docs"
+        },
         {
           "type": "pr",
           "ref": "#7",
@@ -9089,38 +9350,6 @@
           "title": "update htap docs",
           "url": "https://github.com/IvorySQL/ivorysql_docs/pull/655",
           "date": "2026-12-04",
-          "repo": "IvorySQL/ivorysql_docs"
-        },
-        {
-          "type": "pr",
-          "ref": "#20",
-          "title": "Fix nested language links and use the official IvorySQL logo",
-          "url": "https://github.com/IvorySQL/ivory-doc-builder/pull/20",
-          "date": "2026-12-04",
-          "repo": "IvorySQL/ivory-doc-builder"
-        },
-        {
-          "type": "pr",
-          "ref": "#1",
-          "title": "Sync/upstream duckdb 2.0.1",
-          "url": "https://github.com/IvorySQL/ivy_duckdb_mooncake/pull/1",
-          "date": "2026-12-03",
-          "repo": "IvorySQL/ivy_duckdb_mooncake"
-        },
-        {
-          "type": "pr",
-          "ref": "#653",
-          "title": "docs: flatten v6.0 page URLs and fix the site entry point",
-          "url": "https://github.com/IvorySQL/ivorysql_docs/pull/653",
-          "date": "2026-12-03",
-          "repo": "IvorySQL/ivorysql_docs"
-        },
-        {
-          "type": "pr",
-          "ref": "#652",
-          "title": "ci: publish documentation PDFs in parallel",
-          "url": "https://github.com/IvorySQL/ivorysql_docs/pull/652",
-          "date": "2026-12-03",
           "repo": "IvorySQL/ivorysql_docs"
         }
       ]
@@ -9427,14 +9656,30 @@
       "avatarUrl": "/images/contributors/avatars/paxtor-oooo.png",
       "qualified": true,
       "since": "2026-10-26",
-      "firstSha": "475ab19",
-      "commits": 2,
-      "prs": 2,
+      "firstSha": "4653579",
+      "commits": 5,
+      "prs": 4,
       "issues": 8,
       "years": [
         2026
       ],
       "highlights": [
+        {
+          "type": "pr",
+          "ref": "#3692",
+          "title": "psql: support SQL*Plus SET COLINVISIBLE abbreviations",
+          "url": "https://github.com/IvorySQL/IvorySQL/pull/3692",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "pr",
+          "ref": "#3205",
+          "title": "Remove unused IvorySQL backend helper functions",
+          "url": "https://github.com/IvorySQL/IvorySQL/pull/3205",
+          "date": "2026-12-11",
+          "repo": "IvorySQL/IvorySQL"
+        },
         {
           "type": "pr",
           "ref": "#3197",
@@ -9481,22 +9726,6 @@
           "title": "psql: ora_psql_scan_get_paren_depth() and ora_psql_scan_set_paren_depth() are never called",
           "url": "https://github.com/IvorySQL/IvorySQL/issues/3196",
           "date": "2026-11-11",
-          "repo": "IvorySQL/IvorySQL"
-        },
-        {
-          "type": "issue",
-          "ref": "#3184",
-          "title": "Oracle mode: NUMBER(*, s) drops the scale, so values are not rounded",
-          "url": "https://github.com/IvorySQL/IvorySQL/issues/3184",
-          "date": "2026-11-10",
-          "repo": "IvorySQL/IvorySQL"
-        },
-        {
-          "type": "issue",
-          "ref": "#3094",
-          "title": "README: meson_build badge points to a renamed workflow; English README links to the Chinese developer guide",
-          "url": "https://github.com/IvorySQL/IvorySQL/issues/3094",
-          "date": "2026-11-07",
           "repo": "IvorySQL/IvorySQL"
         }
       ]
@@ -9835,6 +10064,53 @@
       "issues": 0,
       "years": [],
       "highlights": []
+    },
+    "pratricia": {
+      "login": "Pratricia",
+      "avatarUrl": "/images/contributors/avatars/pratricia.png",
+      "qualified": true,
+      "since": "2026-12-14",
+      "firstSha": null,
+      "commits": 0,
+      "prs": 0,
+      "issues": 4,
+      "years": [
+        2026
+      ],
+      "highlights": [
+        {
+          "type": "issue",
+          "ref": "#4040",
+          "title": "Regression coverage: Oracle TO_DATE format models are untested in oracle_test",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4040",
+          "date": "2026-12-14",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4039",
+          "title": "Regression coverage: Oracle TO_DATE format models are untested in oracle_test",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4039",
+          "date": "2026-12-14",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4023",
+          "title": "Regression coverage: Oracle \"'' is NULL\" semantics is untested in oracle_test",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4023",
+          "date": "2026-12-14",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4021",
+          "title": "TRIM with a multi-character trim set is accepted instead of raising ORA-30001",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4021",
+          "date": "2026-12-14",
+          "repo": "IvorySQL/IvorySQL"
+        }
+      ]
     },
     "procarrielee": {
       "login": "procarrielee",
@@ -13221,6 +13497,85 @@
           "url": "https://github.com/IvorySQL/ivorysql_docs/commit/5f6e190f35d8bbbda5a14e4d9b4f59b3837a1f65",
           "date": "2026-11-05",
           "repo": "IvorySQL/ivorysql_docs"
+        }
+      ]
+    },
+    "xiaopeanut": {
+      "login": "XiaoPeanut",
+      "avatarUrl": "/images/contributors/avatars/xiaopeanut.png",
+      "qualified": true,
+      "since": "2026-12-14",
+      "firstSha": "2e4d5a8",
+      "commits": 5,
+      "prs": 1,
+      "issues": 22,
+      "years": [
+        2026
+      ],
+      "highlights": [
+        {
+          "type": "pr",
+          "ref": "#4049",
+          "title": "formatting: set pmamflg for AM/PM meridiem indicators so 12 AM parses as midnight",
+          "url": "https://github.com/IvorySQL/IvorySQL/pull/4049",
+          "date": "2026-12-15",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4145",
+          "title": "ivorysql_ora: local variables modified across PG_TRY()/siglongjmp lack volatile (-Wclobbered)",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4145",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4143",
+          "title": "psql: SQL*Plus VAR[IABLE] and EXEC[UTE] intermediate prefix abbreviations are not recognized",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4143",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4140",
+          "title": "DBMS_RANDOM.STRING() truncates fractional length instead of rounding half away from zero like Oracle",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4140",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4138",
+          "title": "Oracle mode TO_DATE/TO_TIMESTAMP/TO_TIMESTAMP_TZ accept duplicate month format specifiers (MM/MON/MONTH/RM)",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4138",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4131",
+          "title": "EXISTSNODE() always returns 0 for non-nodeset XPath expressions (boolean, number, string)",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4131",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4122",
+          "title": "Oracle mode: XMLELEMENT, XMLATTRIBUTES and XMLFOREST change the case of quoted names",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4122",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
+        },
+        {
+          "type": "issue",
+          "ref": "#4123",
+          "title": "Oracle mode: INSTR() with position 0 returns a match position instead of 0",
+          "url": "https://github.com/IvorySQL/IvorySQL/issues/4123",
+          "date": "2026-12-16",
+          "repo": "IvorySQL/IvorySQL"
         }
       ]
     },
