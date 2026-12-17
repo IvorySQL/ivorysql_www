@@ -268,17 +268,17 @@ export function ContributorDetailClient({
 
               {contributor.highlights.length > 0 ? (
                 <ul className="mt-4 divide-y divide-blue-100 rounded-2xl border border-blue-200/50 bg-white/80 dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900/60">
-                  {contributor.highlights.map((item, idx) => (
-                    <li key={`${item.url}-${idx}`}>
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="group flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-blue-50/50 dark:hover:bg-slate-800/60"
-                      >
+                  {contributor.highlights.map((item, idx) => {
+                    const isInternal = item.url.startsWith("/");
+                    const badgeText =
+                      item.type === "blog" || item.type === "event"
+                        ? item.ref
+                        : `${item.type.toUpperCase()} ${item.ref}`;
+                    const inner = (
+                      <>
                         <div className="flex min-w-0 items-center gap-3">
                           <span className="shrink-0 rounded-md bg-blue-100/80 px-2 py-0.5 font-mono text-xs font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
-                            {item.type.toUpperCase()} {item.ref}
+                            {badgeText}
                           </span>
                           <span className="text-foreground truncate text-sm font-medium group-hover:text-blue-600 dark:group-hover:text-blue-400">
                             {item.title}
@@ -288,9 +288,30 @@ export function ContributorDetailClient({
                           {item.date ? <span>{item.date}</span> : null}
                           <ExternalLink className="size-3.5 opacity-60 group-hover:opacity-100" />
                         </div>
-                      </a>
-                    </li>
-                  ))}
+                      </>
+                    );
+                    return (
+                      <li key={`${item.url}-${idx}`}>
+                        {isInternal ? (
+                          <Link
+                            href={item.url}
+                            className="group flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-blue-50/50 dark:hover:bg-slate-800/60"
+                          >
+                            {inner}
+                          </Link>
+                        ) : (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="group flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-blue-50/50 dark:hover:bg-slate-800/60"
+                          >
+                            {inner}
+                          </a>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : (
                 <div className="mt-4 rounded-2xl border border-blue-200/50 bg-white/80 p-5 text-sm text-muted-foreground dark:border-slate-800 dark:bg-slate-900/60">

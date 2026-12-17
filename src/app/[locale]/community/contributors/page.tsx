@@ -5,9 +5,9 @@ import { ContributorsClient } from "./ContributorsClient";
 
 import {
   contributorRoles,
-  contributors,
   contributorYears,
 } from "@/lib/contributors";
+import { getEnrichedContributors } from "@/lib/contributors-server";
 import { buildAlternates } from "@/lib/hreflang";
 
 export async function generateMetadata({
@@ -30,12 +30,18 @@ export async function generateMetadata({
   };
 }
 
-export default function ContributorsPage() {
+export default async function ContributorsPage({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}) {
+  const { locale } = await params;
+  const enrichedContributors = getEnrichedContributors(locale);
   const includedYears = `${contributorYears[contributorYears.length - 1]}-${contributorYears[0]}`;
 
   return (
     <ContributorsClient
-      contributors={contributors}
+      contributors={enrichedContributors}
       contributorYears={contributorYears}
       contributorRoles={contributorRoles}
       includedYears={includedYears}

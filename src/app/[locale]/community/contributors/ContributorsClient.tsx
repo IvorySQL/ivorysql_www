@@ -136,21 +136,38 @@ function DirectoryCard({
         {/* Highlights or active years */}
         {recentHighlights.length > 0 ? (
           <ul className="mt-3.5 space-y-1.5 border-t border-blue-100/80 pt-3 dark:border-slate-800">
-            {recentHighlights.map((item, idx) => (
-              <li key={`${item.url}-${idx}`} className="truncate text-xs">
-                <a
-                  href={item.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-muted-foreground inline-flex max-w-full items-center gap-1.5 transition-colors hover:text-blue-600 dark:hover:text-blue-400"
-                >
+            {recentHighlights.map((item, idx) => {
+              const isInternal = item.url.startsWith("/");
+              const content = (
+                <>
                   <span className="shrink-0 font-mono text-[10px] font-semibold text-blue-600 dark:text-blue-400">
                     {item.ref}
                   </span>
                   <span className="truncate">{item.title}</span>
-                </a>
-              </li>
-            ))}
+                </>
+              );
+              return (
+                <li key={`${item.url}-${idx}`} className="truncate text-xs">
+                  {isInternal ? (
+                    <Link
+                      href={item.url}
+                      className="text-muted-foreground inline-flex max-w-full items-center gap-1.5 transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+                    >
+                      {content}
+                    </Link>
+                  ) : (
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-muted-foreground inline-flex max-w-full items-center gap-1.5 transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+                    >
+                      {content}
+                    </a>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="text-primary mt-3 text-xs font-semibold">

@@ -9,8 +9,8 @@ import { routing } from "@/i18n/routing";
 import {
   contributors,
   formatSerial,
-  getContributorBySlug,
 } from "@/lib/contributors";
+import { getEnrichedContributorBySlug } from "@/lib/contributors-server";
 import { buildAlternates } from "@/lib/hreflang";
 
 export function generateStaticParams() {
@@ -28,7 +28,7 @@ export async function generateMetadata({
   params: Promise<{ locale: string; slug: string }>;
 }): Promise<Metadata> {
   const { locale, slug } = await params;
-  const contributor = getContributorBySlug(slug);
+  const contributor = getEnrichedContributorBySlug(locale, slug);
   if (!contributor) {
     return { title: "Contributor Not Found" };
   }
@@ -60,8 +60,8 @@ export default async function ContributorDetailPage({
 }: {
   params: Promise<{ locale: string; slug: string }>;
 }) {
-  const { slug } = await params;
-  const contributor = getContributorBySlug(slug);
+  const { locale, slug } = await params;
+  const contributor = getEnrichedContributorBySlug(locale, slug);
 
   if (!contributor) {
     notFound();

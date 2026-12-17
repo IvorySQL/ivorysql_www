@@ -287,14 +287,10 @@ export function ContributorDeckStage({
               </p>
               {recentHighlights.length > 0 ? (
                 <ul className="mt-2.5 space-y-2">
-                  {recentHighlights.map((item, idx) => (
-                    <li key={`${item.url}-${idx}`}>
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="group flex items-center justify-between gap-3 rounded-xl border border-blue-100/80 bg-white/75 px-3.5 py-2.5 text-sm transition-colors hover:border-blue-300 hover:bg-blue-50/40 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-blue-700/60"
-                      >
+                  {recentHighlights.map((item, idx) => {
+                    const isInternal = item.url.startsWith("/");
+                    const inner = (
+                      <>
                         <div className="flex min-w-0 items-center gap-2.5">
                           <span className="shrink-0 rounded-md bg-blue-600/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
                             {item.ref}
@@ -304,9 +300,30 @@ export function ContributorDeckStage({
                           </span>
                         </div>
                         <ExternalLink className="text-muted-foreground size-3.5 shrink-0 opacity-50 transition-opacity group-hover:opacity-100" />
-                      </a>
-                    </li>
-                  ))}
+                      </>
+                    );
+                    return (
+                      <li key={`${item.url}-${idx}`}>
+                        {isInternal ? (
+                          <Link
+                            href={item.url}
+                            className="group flex items-center justify-between gap-3 rounded-xl border border-blue-100/80 bg-white/75 px-3.5 py-2.5 text-sm transition-colors hover:border-blue-300 hover:bg-blue-50/40 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-blue-700/60"
+                          >
+                            {inner}
+                          </Link>
+                        ) : (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="group flex items-center justify-between gap-3 rounded-xl border border-blue-100/80 bg-white/75 px-3.5 py-2.5 text-sm transition-colors hover:border-blue-300 hover:bg-blue-50/40 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-blue-700/60"
+                          >
+                            {inner}
+                          </a>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="text-muted-foreground mt-2.5 rounded-xl border border-dashed border-blue-200/70 bg-white/60 px-4 py-3 text-sm dark:border-slate-800 dark:bg-slate-900/40">
