@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { getEnrichedContributorBySlug, getEnrichedContributors } from "./contributors-server";
+import { generateEvangelistMotif } from "./evangelist-motif";
 import { EVANGELISTS_2026, getEnrichedEvangelists } from "./evangelists";
 
 describe("evangelists & contributor card linking", () => {
-  it("contains all 21 qualified 2026 evangelists with >= 100 points", () => {
-    expect(EVANGELISTS_2026).toHaveLength(21);
+  it("contains all 23 qualified 2026 evangelists with >= 100 points", () => {
+    expect(EVANGELISTS_2026).toHaveLength(23);
     for (const item of EVANGELISTS_2026) {
       expect(item.points).toBeGreaterThanOrEqual(100);
       if (item.tier === "senior") {
@@ -16,9 +17,9 @@ describe("evangelists & contributor card linking", () => {
 
   it("maps every qualified evangelist to a contributor card and links blogs/events", () => {
     const { evangelists, summary } = getEnrichedEvangelists("zh");
-    expect(summary.total).toBe(21);
+    expect(summary.total).toBe(23);
     expect(summary.seniorCount).toBe(3);
-    expect(summary.communityCount).toBe(18);
+    expect(summary.communityCount).toBe(20);
     expect(summary.linkedBlogsCount).toBeGreaterThan(10);
     expect(summary.linkedEventsCount).toBeGreaterThan(5);
 
@@ -65,5 +66,15 @@ describe("evangelists & contributor card linking", () => {
     const qqtq = getEnrichedContributorBySlug("zh", "julycamellia");
     expect(qqtq?.name).toBe("qqtq-dev");
     expect(qqtq?.highlights.filter((h) => h.type === "blog").length).toBe(3);
+  });
+
+  it("generates deterministic Beacon & Soundwave motifs per evangelist", () => {
+    const a = generateEvangelistMotif("shang-lei");
+    const b = generateEvangelistMotif("SHANG-LEI");
+    const c = generateEvangelistMotif("digoal");
+    expect(a).toEqual(b);
+    expect(a).not.toEqual(c);
+    expect(a.arcs.length).toBeGreaterThan(15);
+    expect(a.rays).toHaveLength(12);
   });
 });

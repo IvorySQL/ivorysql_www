@@ -20,6 +20,7 @@ import {
   Handshake,
   History,
   Map,
+  Megaphone,
   MessageSquareQuote,
   MonitorPlay,
   Newspaper,
@@ -184,6 +185,11 @@ const COMMUNITY_GROUPS_DEF: { groupKey: string; items: NavItemDef[] }[] = [
         key: "contributors",
         href: "/community/contributors",
         icon: <Users className="size-4" />,
+      },
+      {
+        key: "evangelists",
+        href: "/community/evangelists",
+        icon: <Megaphone className="size-4" />,
       },
       {
         key: "roadmap",
