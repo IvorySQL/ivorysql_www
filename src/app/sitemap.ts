@@ -16,6 +16,7 @@ const STATIC_PATHS = [
   "/community/expert-advisory-committee",
   "/community/contribution-guidelines",
   "/community/contributors",
+  "/community/evangelists",
   "/community/roadmap",
   "/community/roles",
   "/community/stories",
