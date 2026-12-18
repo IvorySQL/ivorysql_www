@@ -20,7 +20,7 @@ export async function generateMetadata({
   return {
     title: t("metaTitle"),
     description: t("metaDescription"),
-    alternates: buildAlternates("/community/contributors"),
+    alternates: buildAlternates("/community/contributors", locale),
     openGraph: {
       title: t("heading"),
       description: t("metaDescription"),
