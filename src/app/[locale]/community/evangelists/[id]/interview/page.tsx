@@ -16,6 +16,7 @@ import {
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 
+import { ZoomableAvatar } from "@/components/evangelists/ZoomableAvatar";
 import { Link } from "@/i18n/navigation";
 import { routing } from "@/i18n/routing";
 import { EVANGELISTS_2026, getEnrichedEvangelists } from "@/lib/evangelists";
@@ -120,20 +121,17 @@ export default async function EvangelistInterviewPage({
           <header className="relative overflow-hidden rounded-3xl border border-amber-300/70 bg-gradient-to-br from-amber-50/80 via-white to-white p-6 shadow-sm md:p-8 dark:border-amber-500/35 dark:from-amber-950/25 dark:via-slate-900/95 dark:to-slate-900">
             <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
               {/* Avatar */}
-              <div className="relative flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-2xl font-bold text-white shadow-md ring-2 ring-amber-400/70 sm:size-24">
-                {evangelist.avatarSrc ? (
-                  <Image
-                    src={evangelist.avatarSrc}
-                    alt={evangelist.name}
-                    width={96}
-                    height={96}
-                    unoptimized
-                    className="size-full object-cover"
-                  />
-                ) : (
-                  <span>{getInitials(evangelist.name)}</span>
-                )}
-              </div>
+              <ZoomableAvatar
+                src={evangelist.avatarSrc}
+                name={evangelist.name}
+                initials={getInitials(evangelist.name)}
+                title={evangelist.title}
+                tierLabel={t("tierSenior")}
+                isSenior
+                toneClass="from-amber-500 to-orange-600"
+                sizeClass="size-20 sm:size-24 text-2xl"
+                sizes="96px"
+              />
 
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
