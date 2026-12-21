@@ -33,7 +33,7 @@
       "applicationScenarios": "应用场景",
       "oracleCompat": {
         "title": "Oracle 兼容性",
-        "description": "深度兼容 Oracle 语法与特性，实现无缝迁移"
+        "description": "内置 Oracle 兼容特性，降低迁移改造工作量"
       },
       "ecosystem": {
         "title": "生态系统",
@@ -62,7 +62,7 @@
         },
         "dbMigration": {
           "title": "数据库迁移",
-          "description": "从 Oracle 无缝迁移到 IvorySQL"
+          "description": "了解从 Oracle 迁移到 IvorySQL 的路径"
         }
       }
     },
@@ -235,11 +235,11 @@
     },
     "oracleCompat": {
       "title": "Oracle 兼容",
-      "description": "内置兼容能力，助你将 Oracle 数据库无缝迁移到 IvorySQL。"
+      "description": "支持 Oracle 风格的数据类型、内置函数和部分 SQL 语法，帮助减少迁移中的改写工作。"
     },
     "customization": {
       "title": "自由定制",
-      "description": "下载源码即可按需定制，满足任何需求的完整源码访问权限。"
+      "description": "可获取完整源码，并按 Apache 2.0 协议修改和定制。"
     },
     "openatom": {
       "title": "开放原子基金会支持",
@@ -251,7 +251,7 @@
     }
   },
   "OpenSourceBanner": {
-    "title": "100% 免费开源",
+    "title": "免费开源",
     "license": "Apache 2.0 协议",
     "description": "IvorySQL 遵循宽松的 Apache 2.0 协议发布 —— 无论个人、初创企业还是大型企业，均可自由使用。",
     "descriptionHighlight": "无需付费，无付费墙，无功能限制。",
@@ -292,7 +292,7 @@
     },
     "dbMigration": {
       "title": "数据库迁移",
-      "description": "直接从 Oracle 数据库迁移到 IvorySQL，借助内置的 Oracle 兼容能力最大程度减少改造成本。"
+      "description": "从 Oracle 迁移到 IvorySQL 时，可利用内置兼容特性减少 SQL 和存储过程的改写工作。"
     }
   },
   "Community": {
@@ -358,7 +358,7 @@
     "challenges": {
       "licensing": {
         "pain": "商业数据库授权费用持续攀升",
-        "solution": "采用 Apache 2.0 协议，无按核收费，无企业版分级，无隐藏成本。任意规模的生产负载均可完全免费运行。"
+        "solution": "IvorySQL 开源版本采用 Apache 2.0 协议，无按核许可费，无隐藏成本，生产负载可免费运行。"
       },
       "migration": {
         "pain": "Oracle 迁移风险高、成本高、周期长",
@@ -378,12 +378,12 @@
   },
   "Capabilities": {
     "heading": "完整的企业级数据库",
-    "description": "PostgreSQL 的可靠性、Oracle 兼容性、丰富的生态系统与云原生部署 —— 企业所需的一切，尽在一个数据库中。",
+    "description": "IvorySQL 基于 PostgreSQL，提供 Oracle 兼容特性，并支持丰富的扩展工具和云原生部署。",
     "viewDocumentation": "查看文档",
     "pillars": {
       "pg-kernel": {
         "label": "PG 内核",
-        "tagline": "与每个 PostgreSQL 版本同步演进",
+        "tagline": "持续跟进 PostgreSQL 上游",
         "description": "IvorySQL 6.0 基于 PostgreSQL 19.0 内核。REPACK (CONCURRENTLY) 可在持续读写的同时重组表并回收磁盘空间，逻辑复制现已支持同步序列值。",
         "points": [
           "完整的 SQL 兼容性与 ACID 事务",
@@ -589,7 +589,7 @@
         "desc": "分布式 PostgreSQL 扩展，可将数据库水平扩展到多个节点。"
       },
       "vip-manager": {
-        "desc": "管理 PostgreSQL 高可用集群的虚拟 IP 地址，实现无缝故障切换。"
+        "desc": "为 PostgreSQL 高可用集群管理虚拟 IP，配合主备切换转移访问入口。"
       },
       "MyBatis": {
         "desc": "Java SQL 映射框架，通过灵活的 SQL 控制消除样板 JDBC 代码。"
@@ -736,7 +736,7 @@
         "desc": "定义并运行多容器应用程序；提供官方 IvorySQL Docker 镜像。"
       },
       "Podman": {
-        "desc": "无守护进程、无需 root 权限的容器引擎，完全兼容 Docker 镜像与 compose 文件。"
+        "desc": "支持以无守护进程、非 root 模式运行 OCI 和 Docker 容器镜像，可配合 Compose 工具部署。"
       },
       "Docker Swarm": {
         "desc": "原生 Docker 集群方案，用于以副本化、高可用的方式部署 IvorySQL。"
@@ -919,10 +919,10 @@
   },
   "ReleasesPage": {
     "metaTitle": "版本发布",
-    "metaDescription": "生产就绪的 IvorySQL 版本。浏览当前稳定版本和完整的发布历史，均基于最新的 PostgreSQL。",
+    "metaDescription": "查看 IvorySQL 当前稳定版、历史版本及对应的 PostgreSQL 内核版本。",
     "ogTitle": "IvorySQL 版本发布",
     "heading": "版本发布",
-    "subheading": "生产就绪的开源版本，始终基于最新的 PostgreSQL。"
+    "subheading": "查看当前稳定版、历史版本及对应的 PostgreSQL 内核版本。"
   },
   "ReleasesUI": {
     "tabCurrent": "当前版本",
