@@ -2,8 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import Image from "next/image";
-
 import {
   Award,
   BookOpen,
@@ -27,6 +25,7 @@ import { useTheme } from "next-themes";
 import type { CardTheme } from "@/components/contributors/ContributorCardSvg";
 import type { EvangelistCardCopy } from "@/components/evangelists/EvangelistCardSvg";
 import { EvangelistSpotlight } from "@/components/evangelists/EvangelistSpotlight";
+import { ZoomableAvatar } from "@/components/evangelists/ZoomableAvatar";
 import { Link } from "@/i18n/navigation";
 import type { EnrichedEvangelist } from "@/lib/evangelists";
 
@@ -175,23 +174,15 @@ function EvangelistCard({
         {/* Header: Avatar + Name + Tier + Points */}
         <div className="flex items-start justify-between gap-4">
           <div className="flex min-w-0 items-center gap-3.5">
-            <div
-              className={`relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br text-sm font-bold text-white shadow-sm ${
-                isSenior ? "ring-2 ring-amber-400/70 ring-offset-2 dark:ring-offset-slate-900" : ""
-              } ${tone}`}
-            >
-              {evangelist.avatarSrc ? (
-                <Image
-                  src={evangelist.avatarSrc}
-                  alt={evangelist.name}
-                  fill
-                  sizes="56px"
-                  className="object-cover"
-                />
-              ) : (
-                <span>{getInitials(evangelist.name)}</span>
-              )}
-            </div>
+            <ZoomableAvatar
+              src={evangelist.avatarSrc}
+              name={evangelist.name}
+              initials={getInitials(evangelist.name)}
+              title={evangelist.title}
+              tierLabel={isSenior ? t("tierSenior") : t("tierCommunity")}
+              isSenior={isSenior}
+              toneClass={tone}
+            />
 
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
