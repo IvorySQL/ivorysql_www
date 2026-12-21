@@ -1,0 +1,126 @@
+---
+slug: "ondb-postgresql-ivorysql-linux"
+title: "如何在三台 Linux 主机上统一管理 PostgreSQL 和 IvorySQL？"
+date: "2026-12-18"
+author: "Álvaro Hernández"
+category: "IvorySQL"
+image: "/images/blog/covers/ondb-postgresql-ivorysql-linux.webp"
+tags: ["HOW 2026", "OnDB", "IvorySQL", "PostgreSQL", "High Availability"]
+description: "Álvaro Hernández 在 HOW 2026 演示如何用 OnDB 在三台 Linux 主机上部署和管理 PostgreSQL 高可用集群与独立的 IvorySQL 实例。"
+---
+
+在济南的 HOW 2026 大会现场，OnGres 创始人兼 CEO Álvaro Hernández 远程登录了一台位于西班牙的虚拟机，敲下了一条命令。
+
+```bash
+ondb cluster list
+```
+
+命令行列出了他刚刚在新加坡部署的两套数据库：一个由三个实例组成的 PostgreSQL 高可用集群，以及一个独立的 IvorySQL 单机实例。
+
+两套数据库都运行在 Álvaro 自己创建的三台 Linux 云主机上。
+
+在《OnDB: Your Own Postgres Cloud》这场分享中，Álvaro 想回答一个问题：**如果服务器由自己掌管，能不能也像使用云数据库一样，在同一个控制台里创建集群、查看日志、连接不同类型的数据库？**
+
+## 01　点击“创建集群”之后，谁在干活？
+
+谈到为什么选择托管数据库服务，Álvaro 提到了一个常见的回答：有人替我们管理数据库。
+
+他接着开了个玩笑。难道每次用户点击“创建集群”，屏幕另一端就有一位工程师在飞快地敲命令？
+
+使用数据库即服务（DBaaS）时，开发者往往只要选好版本、规格和部署方式，就能拿到一个可连接的数据库。换成团队自己部署，光是决定如何处理主库故障，就要考虑谁来判断主库是否可用、哪个副本可以接管，以及应用接下来应该连到哪里。
+
+连接池、备份与时间点恢复、WAL 归档、监控告警、版本升级，也都有各自的配置和维护工作。托管服务把其中许多反复执行的步骤写进了软件。对自建数据库的团队来说，难点在于如何把这些工具和操作组织成一套可以重复执行的流程。
+
+Álvaro 介绍的 OnDB 从 Linux 主机入手。团队可以自行选择服务器和数据库类型，再通过统一的管理界面安排实例运行在哪台机器上。这条部署路径不要求团队先搭建 Kubernetes 集群。
+
+## 02　三台主机，两种部署方式
+
+演示开始时，Álvaro 使用 OpenTofu 在 AWS 新加坡区域创建了三台 Ubuntu 云主机，分别位于三个可用区。此时打开 OnDB 控制台，受管节点和数据库集群的数量都是零。
+
+他依次登录每台主机，执行控制台生成的节点接入命令。三台机器陆续出现在节点列表中，控制台也识别出了它们所在的区域和可用区。
+
+接下来才轮到创建数据库。这个页面上有两组选项，分别回答两个问题：**运行哪种数据库？以什么方式部署？**
+
+![OnDB 创建页面中的数据库类型和部署方式](/images/blog/ondb-postgresql-ivorysql-linux/how2026-p27.webp)
+
+*图 1　上方可选 PostgreSQL 或 IvorySQL，下方可选单机或高可用模式。图中选中的是 PostgreSQL 和高可用模式。*
+
+第一次，Álvaro 选择了 PostgreSQL 和高可用模式，勾选全部三台主机，随后展示了可选的扩展。集群就绪后，控制台显示了三个实例所在的可用区和各自的角色。在下方的演示文稿截图中，标记为 P 的是主库，另外两个标记为 R 的是副本。
+
+![PostgreSQL 集群中的一个主库和两个副本分布在三个可用区](/images/blog/ondb-postgresql-ivorysql-linux/how2026-p30.webp)
+
+*图 2　PostgreSQL 集群 ready-jumbo 的实例分布。主库为 ready-jumbo-2。*
+
+第二次，他回到同一个创建页面，把数据库类型切换为 **IvorySQL**，部署方式选为单机，从已有的三台主机中选了一台。
+
+这样一来，三台主机上就运行着四个数据库实例。其中一台主机同时承载了一个 PostgreSQL 实例和一个独立的 IvorySQL 实例。
+
+## 03　在浏览器里连上 IvorySQL
+
+Álvaro 在控制台中打开 IvorySQL 实例的详情页，演示了如何从浏览器进入 psql 终端，连接远在新加坡的数据库。
+
+演示文稿里的示例有个有趣的细节。IvorySQL 实例名为 `elcaro-0`，把前面的 `elcaro` 倒过来读，恰好是 `oracle`。终端截图中也出现了一条 Oracle 用户熟悉的查询。
+
+```text
+postgres=# SELECT * FROM dual;
+ dummy
+-------
+ X
+(1 row)
+```
+
+在 Oracle 中，开发者常用 `DUAL` 查询常量或表达式。对于迁移已有应用的团队，如果原有 SQL 中保留了 `FROM dual` 这样的写法，自然会关心它换到新环境后能否直接执行。
+
+截图中，同一个会话里的第二条查询是 `SELECT version();`。从返回的版本信息可以确认，示例中运行的是基于 PostgreSQL 18.3 的 IvorySQL 5.3。
+
+![IvorySQL 实例 elcaro-0 中的 DUAL 查询与版本信息](/images/blog/ondb-postgresql-ivorysql-linux/how2026-p33.webp)
+
+*图 3　同一个 psql 会话中，第一条查询返回 X，第二条查询确认了 IvorySQL 版本。*
+
+这张截图展示了 `SELECT * FROM dual;` 在该实例中的执行结果。涉及存储过程、数据类型和业务逻辑的兼容性，仍需结合实际应用逐项测试。
+
+## 04　一台主机上的多个实例，如何分别管理？
+
+回头看第二次创建数据库的过程，有个细节值得追问。那台主机已经运行着一个 PostgreSQL 实例，管理平台如何在上面再创建一个 IvorySQL 实例，并分别控制它们？
+
+从演讲中的架构图看，OnDB 把管理工作分成了三个层次。
+
+![OnDB 控制平面与两台受管主机上的实例管理组件](/images/blog/ondb-postgresql-ivorysql-linux/how2026-p19.webp)
+
+*图 4　OnDB 架构示意图。图中以两台主机为例，左侧主机上有两个运行环境，右侧有一个，均由同一控制平面管理。*
+
+**主机层的 `slony-linux`** 负责在 Linux 主机上创建数据库运行环境。Álvaro 在演讲中解释，每个运行环境底层使用容器，一台主机可以创建多个这样的环境。
+
+**实例层的 `slon`** 负责数据库初始化、启动和停止等操作。每个实例的运行环境中都有一个 `slon`，在高可用部署中，它还可以管理 Patroni。
+
+**控制平面 `matriarch`** 通过双向流式 gRPC 与主机和实例上的组件通信，并为 Web 控制台和命令行工具提供接口。
+
+这种分工让“添加一台主机”和“创建一个数据库实例”成为两个独立操作。主机接入一次后，后续创建数据库时就可以从已有节点中选择位置。要查看某个实例的日志或打开终端，操作对象则是具体的实例。
+
+## 05　从西班牙连接新加坡的数据库
+
+演示的最后，Álvaro 登录了位于西班牙的一台服务器，在上面新建了一台 Ubuntu 虚拟机，并把它作为第四个节点接入 OnDB。原有的两套数据库仍然运行在新加坡。
+
+这时，他执行了开头的 `ondb cluster list`，在同一份列表中看到了两套数据库。随后，他从西班牙的虚拟机连接到新加坡的 PostgreSQL 主库，打开了一个新的 psql 会话。
+
+以演示文稿中的集群名为例，下面这条命令通过 `-i` 指定目标实例 `ready-jumbo-2`。它正是图 2 中标记为 P 的主库，所属集群是 `ready-jumbo`。
+
+```bash
+ondb cluster psql -i ready-jumbo-2 ready-jumbo
+```
+
+![命令行中的集群列表和 PostgreSQL 主库连接示例](/images/blog/ondb-postgresql-ivorysql-linux/how2026-p34.webp)
+
+*图 5　命令行先列出两套数据库，再连接 PostgreSQL 主库，查询可用扩展。*
+
+图中有一条版本警告。这里的 psql 客户端是 16.13，连接的是 PostgreSQL 18.1 主库。客户端提示部分功能可能无法正常工作，随后仍成功查询了可用扩展。图 3 则是另一个会话，连接的是 IvorySQL 5.3。
+
+据 Álvaro 介绍，新加坡的数据库主机没有公网 IP。他在现场问答中还解释了 Web 终端的连接过程。浏览器发起的数据库连接经过代理和控制平面，再由受管节点一侧接入目标数据库。SQL 最终在用户选定的数据库实例中执行。
+
+从新加坡的三台主机到西班牙的命令行，Álvaro 演示了自建数据库的一种分工。团队决定主机放在哪些可用区、哪套数据库需要高可用、哪些实例可以共用主机。管理平台负责创建运行环境、启动实例、汇集状态和提供连接入口。
+
+对同时使用 PostgreSQL 和 IvorySQL 的团队来说，这种分工可以用在迁移测试中。例如，开发者在资源充足的测试主机上创建独立的 IvorySQL 实例，先确认版本，再执行应用现有的 SQL。运维人员用开头那条命令，就能在同一份列表中查看 PostgreSQL 集群和 IvorySQL 实例的状态。
+
+---
+
+*本文根据 Álvaro Hernández 在 HOW 2026 大会上的演讲《OnDB: Your Own Postgres Cloud》及演示文稿整理。文中配图均来自演讲者的演示文稿。集群名、实例名、版本号和查询输出以配图中的示例为准。*

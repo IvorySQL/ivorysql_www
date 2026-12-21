@@ -1,0 +1,241 @@
+---
+slug: "ivorysql-database-mode-vs-compatible-mode"
+title: "IvorySQL 的 database_mode 与 compatible_mode：两个名字很像的参数，区别是什么"
+date: "2026-12-17"
+author: "李枨"
+category: "IvorySQL"
+image: "/images/blog/covers/ivorysql-database-mode-vs-compatible-mode.webp"
+tags: ["IvorySQL 5.6", "Oracle Compatibility", "GUC", "Migration"]
+description: "李枨通过 pg_settings、对照实验和源码分析，区分 IvorySQL 的集群模式、会话模式及独立的语义开关。"
+---
+
+## 摘要
+
+IvorySQL 有两个名字很像的模式参数：`ivorysql.database_mode` 和 `ivorysql.compatible_mode`。想关掉 Oracle 兼容模式的人，十有八九会去改前者，然后拿到一句 cannot be changed。
+
+我在一次真实迁移的验证阶段撞上了这句报错，然后做了四件事：看元数据（`pg_settings` 的 context 列直接给出了答案）、做对照实验（`ALTER SYSTEM` 对照排除了「改配置重启就行」的直觉）、跑语义矩阵（oracle / pg 两种兼容会话下逐项对比，找出 `compatible_mode` 实际影响的行为）、起一个纯 PG 集群（initdb -m pg 容器实测方向不对称的限制）。
+
+几个需要先说清的结论先放这里：`database_mode` 的 context 是 internal（配置文件、`ALTER SYSTEM`、运行期 SET 都不行）；`compatible_mode` 的初始值由连接端口决定——5432 给 pg，1521 给 oracle，`boot_val`=pg 只是编译默认；在我测的四项里，最明显的变化在 datetime 解析路径（切到 oracle 后，带时间的 DATE 转换会直接报错）；而空字符串语义、标识符大小写折叠，两个会话模式下行为完全相同——它们由另外几个独立的 GUC 管。
+
+2026 年开放原子开发者大会，我在 IvorySQL 的展台前停了一会儿。那阵子社团正在考虑数据库迁移——原来的库是一套分布式 PG 兼容方案，我想换一个更轻、更贴近原生 PG 的国产开源库。和社区的老师聊了挺久，他一句话点醒我：「你这个体量，其实不用分布式。」
+
+后来真的开始迁，我卡在一个很基础的问题上：`ivorysql.database_mode` 到底能不能改？
+
+## 一、先撞上的那句报错
+
+项目用的是标准 PostgreSQL JDBC，理论上换库只需要改连接串。验证阶段，43 个 Flyway 迁移脚本在 IvorySQL 5.6 容器上空库全量重放通过、应用启动、业务冒烟也都过了——一切顺利到我想再加一道保险：把 Oracle 兼容模式关掉，让语义彻底回到原生 PG。于是执行：
+
+```sql
+SET ivorysql.database_mode = 'postgres';
+```
+
+结果：
+
+```text
+ERROR:  parameter "ivorysql.database_mode" cannot be changed
+```
+
+第一反应是「这是不是个 Bug」——参数存在、能 SHOW 出来，为什么不能 SET？我甚至已经把 Issue 的标题都想好了。
+
+还好没急着发。先做了两件事：查 `pg_settings` 的元数据，再翻文档。
+
+## 二、pg_settings 一张表，答案其实已经写好了
+
+PostgreSQL 的每个 GUC 都带一个 context 字段，标明它允许在哪个层级被修改。查一下这两个参数（顺带把 ivorysql. 前缀的全部参数都拉出来，因为后面会用上）：
+
+```sql
+SELECT name, setting, context, source
+FROM pg_settings WHERE name LIKE 'ivorysql.%' ORDER BY name;
+```
+
+IvorySQL 5.6 实测输出（容器环境，全文同）：
+
+| name | setting | context | source |
+| --- | --- | --- | --- |
+| `ivorysql.compatible_mode` | pg | user | override |
+| `ivorysql.database_mode` | oracle | internal | override |
+| `ivorysql.datetime_ignore_nls_mask` | 0 | user | default |
+| `ivorysql.enable_case_switch` | on | user | default |
+| `ivorysql.enable_emptystring_to_NULL` | on | user | configuration file |
+| `ivorysql.identifier_case_switch` | interchange | user | default |
+| `ivorysql.listen_addresses` | `*` | postmaster | configuration file |
+| `ivorysql.port` | 1521 | postmaster | default |
+
+这张表信息量比文档大：
+
+- `database_mode` 的 context 是 internal。PG 的 GUC 语境分 user / superuser / postmaster / internal 几档，internal 是最硬的一档——只在 initdb（或编译期）确定。源码里它还带 `GUC_DISALLOW_IN_FILE`，配置文件里写不了；运行期 SET 和 `ALTER SYSTEM` 也都被拒。换集群形态只能重新 initdb -m。
+
+- `compatible_mode` 的 context 是 user——会话内可以 SET。（ALTER ROLE ... SET 不可用：GUC 定义里带 `GUC_DISALLOW_IN_DB_ROLE_SETTING`。）
+
+- 一个容易误判的点：在 5432 上查，`compatible_mode` 永远是 pg，source=override，`boot_val`=pg。我一开始以为这是镜像覆盖，做了三组对照（镜像默认、-m oracle、裸 initdb -m oracle）——三组在 5432 上都是 pg。查源码才明白：`InitIvorysql()` 按连接的本地端口决定初始模式，connmode='p'（5432）设 pg，connmode='o'（1521）设 oracle；connmode 由 `backend_startup`.c 按 localport == PostPortNumber / OraPortNumber 判定。source=override 是 `PGC_S_OVERRIDE` 的痕迹，`boot_val`=pg 只是编译默认。所以 5432 上看到 pg 不是异常，官方文档也没错；要 Oracle 兼容会话，走 1521，或在本会话 SET `compatible_mode`='oracle'。
+
+![database_mode 在集群层、只读；compatible_mode 在会话层、可切。](/images/blog/ivorysql-database-mode-vs-compatible-mode/fig-1.webp)
+
+*图 1：`database_mode` 在集群层、只读；`compatible_mode` 在会话层、可切。*
+
+这也解释了为什么「Oracle 模式集群」在 5432 上仍然是 PG 兼容行为——集群形态（`database_mode`）和连接入口（connmode）是两层，不能混着看。
+
+![初始模式由连接入口决定——5432 给 pg，1521 给 oracle。](/images/blog/ivorysql-database-mode-vs-compatible-mode/fig-2.webp)
+
+*图 2：初始模式由连接入口决定——5432 给 pg，1521 给 oracle。*
+
+这就是元数据优先的价值：context 列把「能不能改、在哪个层级改」写成了机器可查的事实，不用猜。
+
+## 三、ALTER SYSTEM 也不行
+
+第一直觉的补救方案通常是：会话改不了，那我 `ALTER SYSTEM` 写进配置文件再重启总可以吧？
+
+```sql
+ALTER SYSTEM SET ivorysql.database_mode = 'oracle';
+```
+
+```text
+ERROR:  parameter "ivorysql.database_mode" cannot be changed
+```
+
+`ALTER SYSTEM` 同样被拒。internal 上下文的参数不进 `ALTER SYSTEM` 的合法名单。不过本文没有单独测试「直接编辑 `ivorysql.conf` 后重启」这条路径——早期资料提到 `database_mode` 可以改配置文件，但 `pg_settings` 显示它是 internal，两者存在张力。能确认的是：运行期 SET 和 `ALTER SYSTEM` 都已实测排除。
+
+![SET、ALTER SYSTEM、配置文件三条路都走不通，只有会话级 compatible_mode 可切。](/images/blog/ivorysql-database-mode-vs-compatible-mode/fig-3.webp)
+
+*图 3：SET、`ALTER SYSTEM`、配置文件三条路都走不通，只有会话级 `compatible_mode` 可切。*
+
+换集群形态只剩一条路：用 initdb -m 重新初始化。 文档写的是 initdb -m pg / initdb -m oracle（oracle 为默认）。我把纯 PG 集群也容器化跑了一遍（做法见第六节），确认 -m pg 的集群起来后 SHOW `ivorysql.database_mode` 就是 pg——参数从出生就定死，这个行为是双向成立的。
+
+另外，`ivorysql.port`（默认 1521）管的是 Oracle 协议监听端口，PG 协议仍走标准 5432。Oracle 模式集群是双端口监听（我容器里 5432 + 1521 同时在听），纯 PG 集群只开 5432——下一节有实测。
+
+## 四、compatible_mode：能切。但先看清楚它切的是什么
+
+`compatible_mode` 是 user 上下文，会话内 SET 实测成功：
+
+```sql
+SHOW ivorysql.compatible_mode;          -- pg（5432 入口实测值）
+SET ivorysql.compatible_mode = 'oracle';
+SHOW ivorysql.compatible_mode;          -- oracle
+RESET ivorysql.compatible_mode;         -- 回到连接时模式
+```
+
+RESET 回到的是当前连接入口的初始模式：5432 → pg，1521 → oracle。源码里 `InitIvorysql()` 在连接建立时就按 connmode 设好了初始值，RESET 回到它，与文档一致。
+
+它切了之后，到底什么变了？ 官方文档对两个模式的行为差异描述比较抽象，我索性把怀疑会变的语义逐项跑了一遍，在同一个 Oracle 模式集群里做 oracle / pg 两种兼容会话的对照：
+
+| 探针 | `compatible_mode` = pg | `compatible_mode` = oracle |
+| --- | --- | --- |
+| SELECT '' IS NULL | false | false（不变） |
+| SELECT TRIM('') IS NULL | false | false（不变） |
+| CAST('2026-01-15 10:30:00' AS DATE) | 2026-01-15（截断时间） | 直接报错：datetime format picture ends before converting entire input string |
+| CREATE TABLE CasEteSt (Id int) 后的表名 | 小写 casetest | 小写 casetest（不变） |
+
+三条结论：
+
+1. 在我测的四项里，最明显的变化在 datetime 解析/格式化路径。 切到 oracle 后，日期字面量走 Oracle NLS 格式解析——带时间部分的字符串转 DATE 直接报错，而不是像 PG 那样静默截断。这一条对纯 PG 应用是真实的回归风险：任何一处 CAST(x AS DATE) 或日期字面量的写法，在 oracle 兼容会话下的行为都不同。
+
+2. 空字符串语义不受它管。 「Oracle 把空字符串当 NULL」是两者最著名的语义差异，我原本以为这就是 `compatible_mode` 的用途之一——实测两种会话下 '' IS NULL 都是 false。它由谁管，见下一节。
+
+3. 标识符大小写折叠也不受它管。 两种会话下 CasEteSt 都折叠成小写。这个行为由 `ivorysql.identifier_case_switch`（实测值 interchange）控制——又一个独立 GUC。
+
+`compatible_mode` 不是「Oracle 兼容语义的总开关」，它至少把 datetime 路径单独划了出去。「总开关」的直觉，在这里是错的。
+
+![四项探针里只有 DATE 转换出现差异；空字符串和标识符折叠不受 compatible_mode 管。](/images/blog/ivorysql-database-mode-vs-compatible-mode/fig-4.webp)
+
+*图 4：四项探针里只有 DATE 转换出现差异；空字符串和标识符折叠不受 `compatible_mode` 管。*
+
+另外，文档提到切换 `compatible_mode` 会重置 `search_path`。我一开始测两个方向都没看到变化，以为与文档不符；查源码发现 `assign_compatible_mode()` 里确实调用了 `assign_search_path`(NULL, NULL)。之前看不到变化，是因为测试时 `search_path` 本来就是默认值。这条以源码为准：会重置。
+
+## 五、被名字耽误的语义开关家族
+
+`pg_settings` 那张表里还躺着几个真正管语义的 GUC，它们才是「空字符串到底是不是 NULL」这类问题的答案所在：
+
+- `ivorysql.enable_emptystring_to_NULL`（实测 on，来自配置文件）：从名字看应该就是「空串转 NULL」的开关。但实测把它 SET off / SET on，表达式求值（'' IS NULL）和存储层回读（INSERT 后 v IS NULL）均无任何可见变化。结合第四节「oracle 兼容会话下空串同样不是 NULL」，我的 5.6 环境里这个开关没有产生可观测效果。可能是生效前提未满足（比如需要特定模式组合或仅 Oracle 协议层生效），也可能与文档描述存在出入——这条我如实标注为「实测与预期不符」，准备拿复现步骤去问社区，而不是替它编一个解释。另外，本文测试的 5432 会话是 pg 兼容模式；如果该参数只在 oracle 兼容会话生效，需要在 1521 入口或 SET `compatible_mode`='oracle' 后复测。
+
+- `ivorysql.identifier_case_switch`（实测 interchange）：标识符大小写折叠策略。我建 CasEteSt 实测折叠为小写，且不受 `compatible_mode` 影响——管辖权在它这里。
+
+- `ivorysql.enable_case_switch`（on）与 `ivorysql.datetime_ignore_nls_mask`（0）：前者看起来是大小写切换的总使能，后者与 NLS 日期格式相关。这两项我还没有设计针对性实验，不展开——按本文的方法，测过再说。
+
+这一节的结论是方法论层面的：在 IvorySQL 上，判断「某个行为归谁管」不能靠参数名猜，要靠 `pg_settings` 全量扫描 + 对照实验。 模式参数和语义开关是两族东西，名字都叫「兼容」，管辖权是切开来的。
+
+## 六、纯 PG 集群：限制是方向不对称的
+
+为了验证文档里「纯 PG 集群」的说法，我用镜像的 `POSTGRES_INITDB_ARGS`="-m pg" 起了一个 initdb -m pg 的容器。三项实测：
+
+```sql
+SHOW ivorysql.database_mode;      -- pg（initdb 定死）
+SET ivorysql.compatible_mode = 'oracle';
+```
+
+```text
+ERROR:  parameter ivorysql.compatible_mode cannot be changed in native PG mode.
+```
+
+端口对照（bash /dev/tcp 探测，两个集群同在网络内互探）：
+
+| 集群 | 5432（PG 协议） | 1521（Oracle 协议） |
+| --- | --- | --- |
+| Oracle 模式集群（默认） | 开 | 开 |
+| initdb -m pg 集群 | 开 | 关 |
+
+所以两个方向不对称，表格化就是：
+
+| 想做的事 | Oracle 模式集群 | 纯 PG 集群 |
+| --- | --- | --- |
+| 会话切到 pg 兼容 | ✅ | ✅（原生即 pg） |
+| 会话切到 oracle 兼容 | ✅ | ❌ cannot be changed in native PG mode |
+| 换集群模式 | ❌ 只能重新 initdb | ❌ 只能重新 initdb |
+| Oracle 协议端口 1521 | 开 | 关 |
+
+![Oracle 模式集群双门可双向切；纯 PG 集群单门、1521 关闭且锁定。](/images/blog/ivorysql-database-mode-vs-compatible-mode/fig-5.webp)
+
+*图 5：Oracle 模式集群双门可双向切；纯 PG 集群单门、1521 关闭且锁定。*
+
+选型时就要把这张表想清楚：「要不要 Oracle 模式」是 initdb 时刻的一次性决定，它决定了这台实例能力的天花板，而 `compatible_mode` 只是在天花板之下的会话级微调。
+
+另外两个实测中撞到的点：
+
+- initdb --help 写着 -m --dbmode 的 default is oracle，所以不带 -m 的对照组也会进 oracle 模式。这也说明 -m oracle 传不传，`database_mode` 都是 oracle。
+
+- 多实例部署时，-p 5434 只改 PG 协议端口，Oracle 协议仍绑默认 1521，两个实例会撞端口。要改 Oracle 端口得显式 -c `ivorysql.port`=1522。
+
+![先 SHOW 看入口，再决定走哪条路径。](/images/blog/ivorysql-database-mode-vs-compatible-mode/fig-6.webp)
+
+*图 6：先 SHOW 看入口，再决定走哪条路径。*
+
+## 七、给纯 PG 应用的落地清单
+
+我这套应用（Spring Boot 3.5 + 标准 PG JDBC，43 个 Flyway 迁移 + 全业务链路冒烟）最终在 Oracle 模式集群上零代码改动跑通。靠的是先 SHOW 确认过默认组合，再管住别乱切。落成清单：
+
+1. 接入前先 SHOW 两个参数，再看一眼 `pg_settings` 的 context——十秒钟，避免整篇文章里我走的弯路。
+
+2. 走 5432 的纯 PG 应用默认就是 `compatible_mode`=pg，不需要额外设置；走 1521 的 Oracle 应用默认是 oracle。两套入口各走各的，不要混。我的迁移验证全程走 5432，43 个迁移与应用冒烟零失败。
+
+3. 反向风险要写进规范：任何会话都不要 SET `compatible_mode`='oracle'。 DATE 路径行为会变（第四节实测），纯 PG 应用等不起这种语义漂移。代码评审和连接配置里都值得加一条检查。
+
+4. 连接池环境如果确实需要会话级设置，在连接初始化 SQL 里显式 SET，归还前 RESET。 `ivorysql.compatible_mode` 的 GUC 定义带 `GUC_DISALLOW_IN_DB_ROLE_SETTING`，ALTER ROLE ... SET 被明确禁止；`GUC_DISALLOW_IN_FILE` 也意味着配置文件里写不了。
+
+5. 数据库级语义开关（`enable_emptystring_to_NULL` 等）不要照文档盲开，先按第四节的方法做对照实验，确认在你的版本上真的有效果。
+
+## 八、回到展台那句话
+
+社区的老师说「你这个体量，其实不用分布式」，讲的是选型——能力要对齐规模。
+
+这次参数踩坑，也是同一件事：问题要对齐层级。 我把一个 internal 级的集群参数当成了会话参数去 SET；把「模式」当成了语义总开关，而真正管语义的是另外一族 GUC。
+
+下次遇到「参数存在但不能改」，先查 `pg_settings` 的 context。十秒钟，能省掉一轮猜。
+
+## 实测环境与可复现性
+
+- 镜像 ivorysql/ivorysql:5.6-bookworm（PostgreSQL 18.6 内核，aarch64，2026-09-07 push），Docker 网络 + `IVORYSQL_PASSWORD` 初始化，2026-11-24/25 实测
+
+- Oracle 模式集群：默认参数初始化；纯 PG 集群：同镜像 + `POSTGRES_INITDB_ARGS`="-m pg"
+
+- 本文所有 SQL 与报错原文均来自上述环境的真实输出；`search_path` 重置已用源码确认，`enable_emptystring_to_NULL` 的实测差异仍标注「待社区确认」
+
+- 1521 入口的初始模式来自源码（`InitIvorysql()` 按 connmode='o' 设为 oracle），本文未做 1521 运行时验证；5432 入口的 pg 为实测值。
+
+## 参考
+
+- [IvorySQL v5.6 文档](https://docs.ivorysql.org/ivorysql-doc/v5.6/)
+
+- [IvorySQL 官方文档：GUC 参数列表](https://docs.ivorysql.org/cn/ivorysql-doc/v1.22/v1.22/12)
+
+- PostgreSQL 文档：GUC context 分级（user / superuser / postmaster / internal）
+
+- IvorySQL 源码 `IVORY_REL_5_STABLE`：`src/backend/utils/misc/ivy_guc.c`（GUC 定义与 flags）、`src/backend/tcop/postgres.c`（`InitIvorysql()`）、`src/backend/tcop/backend_startup.c`（connmode 判定）

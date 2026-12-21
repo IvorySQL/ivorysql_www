@@ -1,0 +1,175 @@
+---
+slug: "pg19-six-open-source-contributions"
+title: "从性能优化到内核调试：我的 PostgreSQL 19 六项开源贡献"
+date: "2026-12-14"
+author: "厉超"
+category: "PostgreSQL"
+image: "/images/blog/covers/pg19-six-open-source-contributions.webp"
+tags: ["PostgreSQL 19", "Open Source", "Query Optimization", "Debugging"]
+description: "厉超回顾参与 PostgreSQL 19 开发的六项贡献，涉及外键检查、扩展统计信息、GB18030-2022、内核调试、vacuumdb 和 psql。"
+---
+
+**作者：厉超｜瀚高首席架构师**
+
+> 编者按： 在 PostgreSQL 19 的开发周期中，瀚高共有 49 位贡献者获得官方致谢，占全球获致谢贡献者总数的约 7.5%。其中，瀚高首席架构师厉超在官方 Release Notes 的 6 条功能改进中署名，涉及数据库性能优化、优化器统计信息、字符编码、内核调试及客户端工具等多个技术方向。
+>
+> 这些技术改进解决了哪些实际问题？背后又有哪些开发思考与开源实践？
+>
+> 本文由厉超本人撰写，带我们深入了解其在 PostgreSQL 19 开发周期中的技术贡献与开源经历。
+
+2026 年 11 月 19 日，PostgreSQL 19 正式发布。PostgreSQL 19 是我作为 PostgreSQL 开源社区的一名贡献者深度参与的第一个 PostgreSQL 大版本。
+
+在这个开发周期中，我的工作包括大量的代码审查、Bug 修复以及多项新功能的开发，最终在官方 Release Notes 的六条功能改进中署名，涉及外键约束检查、优化器统计信息、字符编码、内核调试以及客户端工具等多个方面。
+
+下面对这六项贡献做一个简要介绍。
+
+## 01 外键约束检查性能优化
+
+外键约束（Foreign Key Constraint）是关系型数据库保证数据完整性的重要机制，但外键约束检查也会给数据写入操作带来一定的性能开销。
+
+在以往的 PostgreSQL 版本中，外键约束检查通过 SPI（Server Programming Interface）执行内部 SQL 查询，复用 PostgreSQL 已有的查询执行、MVCC 可见性判断、行锁以及权限检查等机制。
+
+这种实现方式具有很好的通用性，但对于普通的外键存在性检查而言，核心操作仅仅是通过唯一索引找到匹配的记录并对其加锁，通用 SQL 执行框架引入了额外的性能开销。
+
+PostgreSQL 在创建外键约束时，就已经确定了被引用表、唯一索引以及用于比较外键值的等值操作符。因此，对于满足优化条件的普通外键存在性检查，实际上不需要再借助通用的 SQL 查询执行框架。
+
+PostgreSQL 19 引入了 Fast Path 优化，利用这些已知的约束元数据，直接构造索引扫描所需的 ScanKey，通过底层 Index AM 和 Table AM 接口完成索引查找、MVCC 可见性判断以及 tuple 加锁，从而减少外键检查的执行开销。
+
+对于不满足 Fast Path 使用条件的场景，仍然采用原有的 SPI 实现。
+
+在这项功能的开发过程中，我参与了代码审查、Bug 修复和测试工作。社区曾在逐条检查的 Fast Path 基础上进一步实现批量外键检查（Batching），以获得更大的性能提升。在审查这部分代码时，我发现延迟外键约束检查无法使用批量检查机制，并与 Amit Langote 共同完成了修复。
+
+相关 Commit：
+
+[5c54c3ed1b](https://git.postgresql.org/cgit/postgresql.git/commit/?id=5c54c3ed1b934a35a8e9eacff679699ccb3a5070)
+
+## 02 支持扩展统计信息的导入与恢复
+
+统计信息是 PostgreSQL 查询优化器生成高效执行计划的重要依据。除了普通的单列统计信息之外，PostgreSQL 还支持通过 `CREATE STATISTICS` 创建扩展统计信息（Extended Statistics），用于改善涉及多列关联条件的行数估算。
+
+在以往的版本中，数据库升级或备份恢复后，通常需要重新执行 ANALYZE 来生成扩展统计信息。对于大型数据库，这一过程可能需要较长时间。在统计信息尚未重新生成的情况下，优化器可能生成不理想的执行计划。
+
+PostgreSQL 19 新增了 `pg_restore_extended_stats()` 函数，支持恢复多列不同值数量（`n_distinct`）、函数依赖关系（dependencies）、最常见值组合（MCV）以及表达式统计信息。
+
+在这项功能的开发过程中，我参与了代码审查，并作为共同作者参与了 MCV 统计信息恢复功能的实现。
+
+结合 `pg_dump` 和 `pg_upgrade` 对统计信息的支持，这项功能有助于缩短数据库升级或恢复后的性能恢复周期，使优化器能够更早地利用已有的统计信息，生成更合理的执行计划。
+
+相关 Commit：
+
+[a28fa2947d](https://git.postgresql.org/cgit/postgresql.git/commit/?id=a28fa2947d2a507089605c47bbfa9016d457208c)
+
+[4111b91ab3](https://git.postgresql.org/cgit/postgresql.git/commit/?id=4111b91ab3d5ad3afc22370168fcb3622de8a098)
+
+## 03 支持 GB18030-2022 中文字符编码标准
+
+GB18030 是我国的中文信息处理字符编码国家标准。随着字符编码标准的不断演进，GB18030 先后发布了 2000、2005 和 2022 三个版本。
+
+此前，PostgreSQL 中的 GB18030 字符编码转换仍然基于 2000 版标准。为了使 PostgreSQL 更好地满足国内用户的需求，我和瀚高同事陶郑共同完成了 GB18030 字符编码的升级工作。
+
+PostgreSQL 19 更新了 GB18030 与 UTF-8 之间的字符映射表，使字符编码转换符合 GB18030-2022 标准，同时更新了映射表生成脚本、相关文档和回归测试。
+
+需要注意的是，新旧标准之间存在少量字符映射差异。因此，使用 GB18030 字符编码进行数据交换的用户，在升级到 PostgreSQL 19 时需要关注这些兼容性变化。
+
+国内数据库应用对 GB18030-2022 的支持需求由来已久。这项改进对于需要遵循最新中文字符编码标准的应用场景具有实际意义。如今，原生 PostgreSQL 的 GB18030 字符编码转换也实现了对新版标准的支持。
+
+相关 Commit：
+
+[cfa6cd2927](https://git.postgresql.org/cgit/postgresql.git/commit/?id=cfa6cd29271e67c43c1040e3420c1145fdcdceb7)
+
+[5334620eef](https://git.postgresql.org/cgit/postgresql.git/commit/?id=5334620eef8f7b429594e6cf9dc97331eda2a8bd)
+
+## 04 新增 debug_print_raw_parse 调试参数
+
+PostgreSQL 在处理一条 SQL 语句时，需要经过语法解析、语义分析、查询重写、查询优化和执行等多个阶段。
+
+在语法解析、语义分析、查询重写和查询优化阶段，会生成不同的树形结构，作为后续阶段的输入。对于 PostgreSQL 内核的初学者来说，分析和研究这几棵树是必不可少的学习过程；对于内核开发者来说，查看这几棵树也是一种重要的调试手段。
+
+此前，PostgreSQL 已经提供了三个用于在日志中输出这些树的 GUC 开关：
+
+- `debug_print_parse`：输出语义分析后的查询树。
+
+- `debug_print_rewritten`：输出重写后的查询树。
+
+- `debug_print_plan`：输出查询执行计划树。
+
+但是，对于语法解析阶段生成的原始语法树（Raw Parse Tree），此前并没有相应的日志输出参数，开发人员通常需要借助 GDB 等调试工具进行查看，非常不方便。
+
+这也是我自己在刚开始研究 PostgreSQL 内核时经常遇到的一个问题。因此，我提出并实现了 `debug_print_raw_parse` 参数。
+
+在 PostgreSQL 19 中，只需要在当前会话中执行：
+
+```sql
+SET debug_print_raw_parse = on;
+```
+
+随后执行需要分析的 SQL 语句，在服务器日志配置允许输出相关信息的情况下，就可以在服务器日志中查看 SQL 语句生成的原始语法树。
+
+这是一项小而实用的功能，为 PostgreSQL 内核开发人员以及希望深入学习 PostgreSQL Parser 实现机制的开发者提供了便利。
+
+在与 IvorySQL 开发者交流的过程中，我发现他们在日常开发工作中经常需要查看 Raw Parse Tree，这项功能也会给他们的开发工作带来便利。
+
+相关 Commit：
+
+[06473f5a34](https://git.postgresql.org/cgit/postgresql.git/commit/?id=06473f5a344df8c9594ead90a609b86f6724cff8)
+
+## 05 改进 vacuumdb 对分区表统计信息的收集
+
+PostgreSQL 的分区父表本身不存储数据，但其统计信息对于涉及整个分区表的查询优化仍然非常重要。
+
+在此前的 PostgreSQL 版本中，如果没有显式指定目标表，vacuumdb 的 `--analyze-only` 和 `--analyze-in-stages` 选项会跳过分区父表，这与直接执行 ANALYZE 命令的行为不一致。
+
+PostgreSQL 19 对这一行为进行了改进。在测试该功能的过程中，我发现后续的一次代码修改引入了一个回归问题，导致 `--analyze-in-stages` 再次跳过分区父表。
+
+针对这个问题，我提交了修复补丁，并补充了相应的测试用例。
+
+现在，通过以下任意一种方式收集整个数据库的统计信息时，分区父表也会被处理：
+
+```bash
+vacuumdb --analyze-only mydb
+vacuumdb --analyze-in-stages mydb
+```
+
+这项改进对于大量使用分区表的数据库，特别是在数据库升级、备份恢复和批量数据导入后的统计信息重建场景中，具有实际价值。
+
+相关 Commit：
+
+[95b6ec52e6](https://git.postgresql.org/cgit/postgresql.git/commit/?id=95b6ec52e684e5de743e5bf4a2303f6cac466682)
+
+## 06 改进 psql 的交叉表显示功能
+
+psql 是 PostgreSQL 自带的命令行客户端，也是 DBA 们在字符终端上最常用的数据库管理工具之一。其中的 `\crosstabview` 命令可以将普通查询结果转换成交叉表形式，类似于电子表格中的数据透视表。
+
+在 PostgreSQL 19 的开发过程中，psql 新增了 `\pset display_true` 和 `\pset display_false` 两个设置，允许用户自定义布尔值的显示形式。
+
+但我发现，`\crosstabview` 并没有遵循这些设置，同时也没有遵循已有的 `\pset null` 设置，导致普通查询结果和交叉表的显示行为不一致。
+
+为此，我提交了一个补丁，使 `\crosstabview` 支持这三项显示设置。例如：
+
+```text
+\pset display_true Yes
+\pset display_false No
+\pset null (null)
+```
+
+此外，当用户设置了 NULL 的显示形式后，交叉表还可以区分查询结果中实际存在的 NULL 值和没有对应记录的空白单元格。
+
+这是一项用户体验方面的改进，使 psql 不同输出方式的行为更加一致，也使查询结果更加直观。
+
+相关 Commit：
+
+[4df5fe3833](https://git.postgresql.org/cgit/postgresql.git/commit/?id=4df5fe3833a87f6629eb888ca5a385bcb0b179d9)
+
+## 写在最后
+
+感谢在 PostgreSQL 19 开发周期中与我一起合作的社区开发者和 Committers。
+
+在参与 PostgreSQL 社区开发的过程中，我也从其他社区开发者身上学到了很多。每一项功能从最初的想法到最终的代码提交，往往都要经过多轮技术讨论、代码审查和测试，这也是 PostgreSQL 能够持续发展并保持高质量的重要原因。
+
+**开源软件的开发不仅仅是实现新功能。发现问题、审查代码、完善测试、改进文档，以及提高软件的稳定性和易用性，同样是开源贡献的重要组成部分。**
+
+回顾我在 PostgreSQL 19 开发周期中的贡献之路，这也是我作为一名来自其他领域的软件工程师，从摸索着学习 PostgreSQL 内核，到逐步参与 PostgreSQL 社区，再到深入参与社区开发的过程。
+
+我在今年 4 月份的 HOW 2026 大会上也分享过自己在这个过程中的一些体会。详见文章：[PG Hacker 的成长之路——一位 PostgreSQL 社区开发者的经验与教训](https://mp.weixin.qq.com/s/FLDJ-dPbliQuMz6uLYQkXg)。
+
+目前，在 PostgreSQL 社区中，中国开发者的参与度还有很大的提升空间。希望我的经历能够鼓励更多来自中国的开发者参与到 PostgreSQL 开源社区的工作中来。

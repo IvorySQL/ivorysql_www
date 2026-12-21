@@ -484,5 +484,14 @@
     "position": "PostgreSQL Contributor",
     "author_zh": "类延良",
     "author_en": "Yanliang Lei"
+  },
+  {
+    "author_id": "Josef Machytka",
+    "author": "Josef Machytka",
+    "author_url": "https://github.com/josmac69/conferences_slides",
+    "author_image_url": "",
+    "position": "PostgreSQL Expert and Professional Services Consultant, credativ GmbH",
+    "author_zh": "Josef Machytka",
+    "author_en": "Josef Machytka"
   }
 ]

@@ -1,0 +1,175 @@
+---
+slug: "pg19-six-open-source-contributions"
+title: "From Performance Optimization to Core Debugging: My Six Open Source Contributions to PostgreSQL 19"
+date: "2026-12-14"
+author: "厉超"
+category: "PostgreSQL"
+image: "/images/blog/covers/pg19-six-open-source-contributions.webp"
+tags: ["PostgreSQL 19", "Open Source", "Query Optimization", "Debugging"]
+description: "Chao Li looks back at six PostgreSQL 19 contributions covering foreign key checks, extended statistics, GB18030-2022, debugging, vacuumdb, and psql."
+---
+
+**By Chao Li | Chief Architect at Highgo**
+
+> Editor’s note: During the PostgreSQL 19 development cycle, 49 contributors from Highgo received official acknowledgments, accounting for about 7.5% of all contributors acknowledged worldwide. Highgo’s chief architect, Chao Li, is credited with six improvements in the official release notes. His work spans database performance, planner statistics, character encoding, debugging PostgreSQL internals, and client tools.
+>
+> What real-world problems did these improvements solve? What thinking and open source practices went into them?
+>
+> In this article, Chao Li shares a first-hand account of his technical contributions and open source experience during the PostgreSQL 19 development cycle.
+
+PostgreSQL 19 was officially released on November 19, 2026. It was the first major PostgreSQL release in which I was deeply involved as a contributor to the PostgreSQL open source community.
+
+During this development cycle, I reviewed a great deal of code, fixed bugs, and developed several new features. In the end, the official release notes credited me with six improvements covering foreign key constraint checks, planner statistics, character encoding, debugging PostgreSQL internals, and client tools.
+
+Here is a brief overview of those six contributions.
+
+## 01 Improving the performance of foreign key constraint checks
+
+Foreign key constraints are an important way for relational databases to maintain data integrity, but checking them adds some overhead to writes.
+
+In earlier PostgreSQL releases, foreign key checks ran internal SQL queries through SPI (the Server Programming Interface), reusing PostgreSQL’s existing mechanisms for query execution, MVCC visibility checks, row locking, and permission checks.
+
+This implementation is highly versatile. For an ordinary foreign key existence check, however, the essential work is simply to find the matching record through a unique index and lock it. The general-purpose SQL execution framework adds overhead.
+
+When PostgreSQL creates a foreign key constraint, it already knows the referenced table, the unique index, and the equality operators for comparing foreign key values. Ordinary foreign key existence checks that qualify for the optimization can therefore dispense with the general-purpose SQL query execution framework.
+
+PostgreSQL 19 introduces a fast path that uses this known constraint metadata to construct the ScanKey for the index scan directly. It uses the underlying Index AM and Table AM interfaces for index lookups, MVCC visibility checks, and tuple locking, reducing the cost of foreign key checks.
+
+Cases that do not qualify for the fast path still use the original SPI implementation.
+
+I helped review the code, fix bugs, and test this feature. To improve performance further, the community built batched foreign key checks on top of the fast path for checking one row at a time. While reviewing that code, I discovered that deferred foreign key constraint checks could not use batching. Amit Langote and I fixed the problem together.
+
+Related commit
+
+[5c54c3ed1b](https://git.postgresql.org/cgit/postgresql.git/commit/?id=5c54c3ed1b934a35a8e9eacff679699ccb3a5070)
+
+## 02 Importing and restoring extended statistics
+
+The PostgreSQL query planner relies on statistics to generate efficient execution plans. In addition to ordinary single-column statistics, PostgreSQL supports extended statistics created with `CREATE STATISTICS`. These improve row count estimates for conditions involving correlations across multiple columns.
+
+In previous releases, you generally had to run ANALYZE again after a database upgrade or a restore from backup to regenerate extended statistics. This could take a long time for a large database. Until the statistics were ready, the planner might produce suboptimal plans.
+
+PostgreSQL 19 adds the `pg_restore_extended_stats()` function to restore multicolumn distinct counts (`n_distinct`), functional dependencies (dependencies), most common value combinations (MCV), and expression statistics.
+
+I reviewed code for this feature and co-authored the implementation of MCV statistics restoration.
+
+Combined with statistics support in `pg_dump` and `pg_upgrade`, this feature can shorten the time it takes for performance to recover after an upgrade or restore. The planner can use existing statistics sooner to produce better plans.
+
+Related commits
+
+[a28fa2947d](https://git.postgresql.org/cgit/postgresql.git/commit/?id=a28fa2947d2a507089605c47bbfa9016d457208c)
+
+[4111b91ab3](https://git.postgresql.org/cgit/postgresql.git/commit/?id=4111b91ab3d5ad3afc22370168fcb3622de8a098)
+
+## 03 Supporting the GB18030-2022 Chinese character encoding standard
+
+GB18030 is China’s national character encoding standard for Chinese information processing. As the standard has evolved, three editions have been published, in 2000, 2005, and 2022.
+
+Previously, PostgreSQL’s GB18030 encoding conversions were still based on the 2000 edition. To better meet the needs of users in China, my colleague Tao Zheng at Highgo and I worked together to update GB18030 support.
+
+PostgreSQL 19 updates the character mapping tables between GB18030 and UTF-8 to comply with GB18030-2022. We also updated the scripts that generate the mapping tables, the relevant documentation, and the regression tests.
+
+A small number of character mappings differ between the old and new standards. Users who exchange data in GB18030 should pay attention to these compatibility changes when upgrading to PostgreSQL 19.
+
+Database applications in China have long needed support for GB18030-2022. This improvement matters in practice for applications that must comply with the latest Chinese character encoding standard. Native PostgreSQL now supports the new edition in its GB18030 conversions as well.
+
+Related commits
+
+[cfa6cd2927](https://git.postgresql.org/cgit/postgresql.git/commit/?id=cfa6cd29271e67c43c1040e3420c1145fdcdceb7)
+
+[5334620eef](https://git.postgresql.org/cgit/postgresql.git/commit/?id=5334620eef8f7b429594e6cf9dc97331eda2a8bd)
+
+## 04 Adding the debug_print_raw_parse debugging parameter
+
+PostgreSQL processes a SQL statement in several stages, including parsing, semantic analysis, query rewriting, query optimization, and execution.
+
+Parsing, semantic analysis, query rewriting, and query optimization each produce different tree structures that serve as inputs to subsequent stages. Analyzing these trees is an essential part of learning PostgreSQL internals, and inspecting them is also an important debugging technique for core developers.
+
+PostgreSQL already provided three GUC switches for logging these trees.
+
+- `debug_print_parse` outputs the query tree after semantic analysis.
+
+- `debug_print_rewritten` outputs the rewritten query tree.
+
+- `debug_print_plan` outputs the query execution plan tree.
+
+There was no corresponding logging parameter for the raw parse tree produced by the parser. Developers generally had to inspect it with a debugger such as GDB, which was quite inconvenient.
+
+I often ran into this problem myself when I started studying PostgreSQL internals. That led me to propose and implement the `debug_print_raw_parse` parameter.
+
+In PostgreSQL 19, all you need to do is run the following command in the current session.
+
+```sql
+SET debug_print_raw_parse = on;
+```
+
+Then execute the SQL statement you want to analyze. If the server’s logging configuration allows these messages, the server log will show the raw parse tree for the statement.
+
+This small, practical feature makes life easier for PostgreSQL core developers and anyone who wants to study the implementation of the PostgreSQL parser in depth.
+
+In conversations with IvorySQL developers, I learned that they frequently need to examine raw parse trees in their day-to-day work. This feature will help them as well.
+
+Related commit
+
+[06473f5a34](https://git.postgresql.org/cgit/postgresql.git/commit/?id=06473f5a344df8c9594ead90a609b86f6724cff8)
+
+## 05 Improving how vacuumdb collects statistics on partitioned tables
+
+Partitioned parent tables in PostgreSQL do not store data themselves, but their statistics are still important for optimizing queries that involve the partitioned table as a whole.
+
+In earlier releases, if you did not explicitly name a target table, the `--analyze-only` and `--analyze-in-stages` options of vacuumdb skipped partitioned parent tables. This differed from running ANALYZE directly.
+
+PostgreSQL 19 improves this behavior. While testing the feature, I discovered that a subsequent code change had introduced a regression that caused `--analyze-in-stages` to skip partitioned parent tables again.
+
+I submitted a patch to fix the problem and added corresponding test cases.
+
+Now, either of the following ways of collecting statistics for an entire database also processes partitioned parent tables.
+
+```bash
+vacuumdb --analyze-only mydb
+vacuumdb --analyze-in-stages mydb
+```
+
+This change has practical value for databases that use partitioning extensively, particularly when rebuilding statistics after database upgrades, restores from backup, and bulk data imports.
+
+Related commit
+
+[95b6ec52e6](https://git.postgresql.org/cgit/postgresql.git/commit/?id=95b6ec52e684e5de743e5bf4a2303f6cac466682)
+
+## 06 Improving crosstab display in psql
+
+The command-line client that comes with PostgreSQL, psql, is one of the tools DBAs use most often to manage databases in a text terminal. Its `\crosstabview` command turns ordinary query results into a crosstab, similar to a pivot table in a spreadsheet.
+
+During the PostgreSQL 19 development cycle, psql gained two settings, `\pset display_true` and `\pset display_false`, that let users customize how Boolean values appear.
+
+I discovered that `\crosstabview` honored neither of these settings. It also ignored the existing `\pset null` setting, leading to inconsistent displays between ordinary query results and crosstabs.
+
+I submitted a patch to make `\crosstabview` honor all three display settings. Here is an example.
+
+```text
+\pset display_true Yes
+\pset display_false No
+\pset null (null)
+```
+
+In addition, when users specify how to display NULL, the crosstab can distinguish actual NULL values in the query results from empty cells with no corresponding record.
+
+This usability improvement makes the different psql output modes more consistent and query results easier to interpret.
+
+Related commit
+
+[4df5fe3833](https://git.postgresql.org/cgit/postgresql.git/commit/?id=4df5fe3833a87f6629eb888ca5a385bcb0b179d9)
+
+## Closing thoughts
+
+I would like to thank the community developers and committers who worked with me during the PostgreSQL 19 development cycle.
+
+I also learned a great deal from other developers while participating in the PostgreSQL community. Each feature typically goes through several rounds of technical discussion, code review, and testing between the initial idea and the final commit. This is an important reason PostgreSQL continues to evolve while maintaining high quality.
+
+**Developing open source software goes beyond implementing new features. Finding problems, reviewing code, improving tests and documentation, and making software more stable and easier to use are all important forms of open source contribution.**
+
+Looking back at my contributions to PostgreSQL 19, I can also trace my journey as a software engineer from another field. I started by finding my way around PostgreSQL internals, gradually got involved in the community, and eventually became deeply involved in development.
+
+I shared some of what I learned along the way at HOW 2026 this April. For details, see [Becoming a PostgreSQL Hacker: Experience and Lessons from a Community Developer](https://mp.weixin.qq.com/s/FLDJ-dPbliQuMz6uLYQkXg).
+
+There is still plenty of room for more participation by Chinese developers in the PostgreSQL community. I hope my experience encourages more developers from China to take part in the work of the PostgreSQL open source community.

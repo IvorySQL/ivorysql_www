@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="660" viewBox="0 0 1280 660" role="img" font-family="Arial, Helvetica, sans-serif">
+  <title>A session waiting for WAL replay blocks replay itself</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path fill="#f6b23c" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+  </defs>
+  <rect width="100%" height="100%" fill="#000"/>
+  <text x="46" y="60" fill="#f7f9fc" font-size="39" font-weight="700" text-anchor="start">A session waiting for WAL replay blocks replay itself</text>
+  <rect x="45" y="140" width="370" height="166" rx="14" stroke="#dfe4ec" stroke-width="1.6" fill="#121419"/>
+  <rect x="865" y="140" width="370" height="166" rx="14" stroke="#dfe4ec" stroke-width="1.6" fill="#121419"/>
+  <text x="230" y="188" fill="#f7f9fc" font-size="30" font-weight="700" text-anchor="middle">Startup process</text>
+  <text x="230" y="230" fill="#c7ccd5" font-size="20" font-weight="400" text-anchor="middle">Replays WAL on the standby</text>
+  <text x="230" y="270" fill="#f7f9fc" font-size="19" font-weight="400" text-anchor="middle">Stuck at a VACUUM cleanup record</text>
+  <text x="1050" y="188" fill="#f7f9fc" font-size="30" font-weight="700" text-anchor="middle">Standby session B</text>
+  <text x="1050" y="230" fill="#c7ccd5" font-size="21" font-weight="400" text-anchor="middle" font-family="Consolas, Menlo, monospace">SELECT poll_lsn(L);</text>
+  <text x="1050" y="270" fill="#f7f9fc" font-size="19" font-weight="400" text-anchor="middle">Holds a snapshot</text>
+  <path d="M425 214 H854" stroke="#f6b23c" fill="none" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="640" y="194" fill="#f7f9fc" font-size="21" font-weight="400" text-anchor="middle">Waits for B to release its snapshot</text>
+  <text x="640" y="248" fill="#c7ccd5" font-size="18" font-weight="400" text-anchor="middle">Locks held by B can also block replay</text>
+  <rect x="425" y="387" width="430" height="58" rx="29" stroke="#f6b23c" stroke-width="1.6" fill="#000"/>
+  <text x="640" y="423" fill="#f7f9fc" font-size="22" font-weight="400" text-anchor="middle">Waits for replay to reach L</text>
+  <path d="M1050 307 V416 H862" stroke="#f6b23c" fill="none" stroke-width="3" marker-end="url(#arrow)"/>
+  <path d="M425 416 H230 V313" stroke="#f6b23c" fill="none" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="215" y="350" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="end">Only the startup</text>
+  <text x="215" y="372" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="end">process replays WAL</text>
+  <text x="640" y="482" fill="#c7ccd5" font-size="21" font-weight="400" text-anchor="middle">B polls replay progress, so the lock manager’s deadlock detector cannot detect this cycle.</text>
+  <path d="M45 520 H1235" stroke="#728090" fill="none" stroke-width="1"/>
+  <text x="640" y="565" fill="#c7ccd5" font-size="20" font-weight="400" text-anchor="middle">B’s query can be canceled at max_standby_streaming_delay (default 30 seconds, −1 means wait indefinitely).</text>
+  <text x="640" y="611" fill="#f7f9fc" font-size="24" font-weight="700" text-anchor="middle">Meanwhile, WAL replay stalls on this standby, affecting all sessions.</text>
+</svg>
