@@ -1,0 +1,348 @@
+---
+slug: "pg19-streaming-replication-async-io"
+title: "从流复制到异步 I/O：我的 PostgreSQL 19 开源贡献"
+date: "2026-12-21"
+author: "周煦能"
+category: "PostgreSQL"
+image: "/images/blog/covers/pg19-streaming-replication-async-io.webp"
+tags: ["PostgreSQL 19", "Streaming Replication", "Async I/O", "Observability"]
+description: "周煦能介绍 PostgreSQL 19 中 WAIT FOR LSN、流式读、pg_stat_recovery 和等待事件的实现与应用。"
+---
+
+**作者：周煦能｜瀚高内核研发**
+
+> 编者按： 在 PostgreSQL 19 的开发周期中，瀚高共有 49 位贡献者获得官方致谢，占全球获致谢贡献者总数的约 7.5%。其中，瀚高研发工程师周煦能在官方 Release Notes 的 8 条功能改进中署名，主要涉及流复制、存储 I/O、数据库可观测性及客户端工具等技术方向。
+>
+> 从异步复制架构下的读写一致性问题，到索引维护与膨胀诊断的性能优化，再到数据库恢复状态的精细化监控，这些技术改进背后有哪些设计思考，又解决了哪些实际问题？
+>
+> 本文由周煦能本人撰写，带我们深入了解其在 PostgreSQL 19 开发周期中的技术贡献与开源实践。
+
+在 PostgreSQL 19 的开发周期中，我的主要贡献集中在流复制、存储 I/O 和可观测性等模块。下面结合具体的技术背景、实现思路及实际应用价值，对这些贡献进行介绍。
+
+## 01 WAIT FOR LSN：告别轮询与快照死锁，在异步复制上实现按需“读己之写”
+
+### 技术背景与痛点：轮询开销以及隐蔽的快照死锁
+
+在读写分离架构中，PostgreSQL 的异步流复制有助于降低主库提交延迟、提高写入吞吐，但始终面临经典的 Read-Your-Writes（读己之写）难题：业务在主库提交写入后立刻去只读备库查询，一旦存在复制延迟，就可能读到旧数据，甚至查不到刚创建的记录。
+
+在 PostgreSQL 19 之前，常见的替代方案都有一定的局限性：
+
+- 同步复制（如 `synchronous_commit` = `remote_apply`）： 在配置同步备库的情况下，事务提交需要等待相应备库完成 WAL 回放，增加主库的事务提交延迟。如果同步备库发生抖动或断连，还可能导致依赖同步复制确认的事务提交阻塞。
+
+- 函数或脚本轮询（`pg_last_wal_replay_lsn()` + `pg_sleep()`）： 增加重复查询、进程唤醒及连接资源占用等开销，唤醒时机难以准确把握。在备库上，如果等待过程中持有快照，还可能引发 Snapshot Deadlock（快照死锁），导致 Replay Stall（回放停滞）。
+
+为什么使用 SQL 函数或在持有快照的事务内轮询等待 LSN，可能触发快照死锁？
+
+在 PostgreSQL 中，如果通过 SQL 函数执行等待，或者在已经持有 MVCC 快照的事务中持续等待，会话可能在等待期间一直保留该快照。
+
+而在 Hot Standby 备库上，一旦 Startup 进程回放到与该快照冲突的 WAL 记录，例如主库 VACUUM 或页面清理需要回收该快照仍可见的旧行版本，备库回放进程就可能需要等待该快照释放。
+
+这一等待受到 `max_standby_streaming_delay` 等恢复冲突处理机制的影响。需要注意的是，该参数限制的是备库应用流复制 WAL 时允许的延迟，而不是单个查询的最长运行时间。如果设置为 -1，则可能无限期等待冲突解除。
+
+于是就形成了一个典型的循环依赖场景：
+
+- 等待会话持有快照，等待 WAL 回放推进到目标 `target_lsn`，因此不会释放快照。
+
+- 备库 Startup 进程因为恢复冲突，需要等待该会话释放快照才能继续回放 WAL，因此无法推进到 `target_lsn`。
+
+结果是不仅等待会话无法继续执行，还可能导致整个备库的 WAL 回放停滞（Replay Stall），直到恢复冲突处理机制取消查询、等待超时或通过其他方式解除冲突。
+
+![等待回放的会话阻塞 WAL 回放](/images/blog/pg19-streaming-replication-async-io/fig-1.webp)
+
+### 为什么必须设计为顶层 SQL 命令，以及扩展工作
+
+为了避免等待会话自身持有快照所引发的恢复冲突，PostgreSQL 19 将 `WAIT FOR LSN` 设计为一个顶层 SQL 工具命令（Utility Statement），而非普通的 SQL 函数。
+
+**无快照等待，打破循环依赖**
+
+作为顶层命令，`WAIT FOR LSN` 在执行等待时不获取也不持有 MVCC 快照，并且不能在当前事务已经持有快照的情况下执行。
+
+例如，在 REPEATABLE READ 或 SERIALIZABLE 隔离级别下，可以在事务建立快照之前执行该命令，但不能在建立快照之后执行。此外，该命令也不能在函数、存储过程或 DO 块中调用。
+
+对于备库上的等待操作，如果当前会话已经持有重量级锁，且目标 LSN 尚未达到，内核也会拒绝执行等待，以避免锁与 WAL 回放之间形成循环依赖。如果目标 LSN 已经达到，则可以直接返回。
+
+因此，推荐在事务块之外执行 `WAIT FOR LSN`，或者将其作为事务中的第一条语句，在获取快照和锁之前完成等待。
+
+通过这种设计，可以避免由等待会话自身持有快照或相关锁所引发的回放停滞问题。
+
+**多级 MODE 扩展**
+
+在初始的 `standby_replay` 基础上，我进一步扩展了覆盖 WAL 生命周期不同阶段的等待模式：
+
+| 等待模式 | 功能说明 |
+| --- | --- |
+| `standby_replay`（默认） | 等待备库回放到目标 LSN。在目标 LSN 包含相关事务提交记录、后续查询使用新快照等条件下，实现读己之写。 |
+| `standby_write` | 等待备库达到目标 WAL 写入位置，适用于只需要确认 WAL 已写入、但不要求立即持久化或回放的场景。 |
+| `standby_flush` | 等待备库达到目标 WAL 持久化位置，适用于需要确认相关 WAL 已在备库持久化，但不要求立即读取对应数据的场景。 |
+| `primary_flush` | 在主库端等待本地 WAL 刷盘完成。 |
+
+对于只需要确认 WAL 已在备库持久化、不必等待立即读取数据的场景，`standby_flush` 通常不需要等待对应 WAL 完成回放，因此可以减少回放延迟对等待操作的影响。
+
+### 底层实现思路
+
+要支撑大量并发会话同时等待不同 LSN，同时尽可能降低对高吞吐 WAL 回放主路径的影响，内核实现采用了“共享内存配对堆 + 无锁快速路径 + Latch 精准唤醒”三层机制。
+
+**（1）按模式分治的配对堆（Pairing Heap）**
+
+内核为四种等待模式各维护一个共享内存配对堆。每个等待节点记录目标 LSN 和进程编号（ProcNumber），查看堆顶即可在 O(1) 时间内取得该模式下最小的目标 LSN。
+
+**（2）无锁缓存标记（Lock-free Cache Mark）**
+
+在共享内存中使用原子变量缓存当前各模式的最小等待 LSN。
+
+Startup 进程回放 WAL，或者相关进程推进 WAL 写入、刷盘位置时，先进行一次无锁原子比较。只要当前 LSN 尚未达到最小等待目标，就可以跳过后续加锁操作，从而降低等待机制对 WAL 处理主路径的额外开销。
+
+**（3）基于 Latch 的精准唤醒**
+
+等待会话注册目标后，通过 WaitLatch 休眠，而不是持续轮询。在 `pg_stat_activity` 中，可以通过相关等待事件观察其等待状态，例如 WaitForWalReplay、WaitForWalWrite 和 WaitForWalFlush。
+
+达到阈值时，唤醒进程在 WaitLSNLock 保护下分批移除已达标的堆顶节点，记录进程编号并更新最小目标。每批释放锁后，再逐一调用 SetLatch。会话醒来后会重新检查进度，必要时重新登记并继续等待。
+
+备库还有一个容易忽略的细节。`standby_write` 和 `standby_flush` 都以已回放位置为下限。即使 WAL 来自归档，只要已经回放到目标位置，就无须等接收进程再接收一遍。详见 [PostgreSQL 19.0 源码](https://github.com/postgres/postgres/blob/REL_19_0/src/backend/access/transam/xlogwait.c)。
+
+![WAIT FOR LSN 的等待与唤醒机制](/images/blog/pg19-streaming-replication-async-io/fig-2.webp)
+
+### 代码示例与实际价值
+
+首先，在主库执行写入操作并提交事务：
+
+```sql
+BEGIN;
+INSERT INTO orders (user_id, item, status)
+VALUES (1001, 'keyboard', 'paid');
+COMMIT;
+-- 事务提交成功后获取目标 LSN
+SELECT pg_current_wal_insert_lsn();
+```
+
+假设返回的 LSN 为 0/1A2B3C4，应用程序或连接池记录该位置。
+
+随后，在只读备库以顶层语句等待 WAL 回放达到目标位置：
+
+```sql
+WAIT FOR LSN '0/1A2B3C4'
+WITH (
+    MODE 'standby_replay',
+    TIMEOUT '500ms',
+    NO_THROW
+);
+```
+
+如果返回 success，且主备库处于预期的复制时间线，则可以通过新的查询快照读取刚刚提交的数据：
+
+```sql
+SELECT * FROM orders WHERE user_id = 1001;
+```
+
+如果返回 timeout 或 not in recovery，应用程序应根据实际情况选择重试、回退至主库查询或重新评估目标 LSN，而不是直接认为备库已经完成回放。
+
+通过这种方式，业务可以根据实际需要选择哪些读取操作必须等待复制追平，而不必让所有写入事务都承担等待备库回放的开销。
+
+这为异步复制架构下实现按需读己之写提供了更加灵活的选择。
+
+相关资料：
+
+[PostgreSQL 19 官方文档：WAIT](https://www.postgresql.org/docs/19/sql-wait.html)
+
+[Commit：Add the MODE option to the `WAIT FOR LSN` command](https://git.postgresql.org/pg/commitdiff/49a181b5d634340fcfb7c762c387c03f6405367e)
+
+[Commit：Prevent `WAIT FOR LSN` from deadlocking recovery on held locks](https://git.postgresql.org/pg/commitdiff/f7c0929170a370f8229e66f54ea7396441efaaf1)
+
+相关提交：[LSN 等待机制](https://postgr.es/c/3b4e53a075ea5671b075f8fd873241179f8e64af) · [WAIT 命令](https://postgr.es/c/447aae13b0305780e87cac7b0dd669db6fab3d9d) · [隐式刷盘后唤醒 `primary_flush` 等待者](https://postgr.es/c/854be98cc4aad48a960197e4d70b1da9063a906e)
+
+## 02 Streaming I/O 扩展：将流式读引入索引维护与膨胀诊断
+
+### 技术背景与痛点
+
+PostgreSQL 17 引入了统一的 `read_stream` 流式读基础设施，PostgreSQL 18 进一步引入了异步 I/O（AIO，`io_method` = worker / `io_uring`）框架。
+
+但有了底层引擎，并不代表内核中所有模块都会自动受益。大量历史遗留的索引维护和运维扩展代码依然停留在传统的逐页同步 `ReadBuffer()` / `ReadBufferExtended()` 循环。
+
+当表或索引体积超过 `shared_buffers`，或者部署在云盘等高延迟存储上时，这种“读一页 → 阻塞等待 I/O 返回 → 处理 → 再读下一页”的模式可能产生大量 I/O 停顿（I/O Stall），无法充分发挥现代存储并发和 AIO 的吞吐潜力。
+
+因此，在 PostgreSQL 19 开发周期中，我在 pgsql-hackers 社区主导推进了“Streamify more code paths”系列工作，系统性地将流式读 API 推广到更多高频维护与诊断路径中。
+
+### 核心改造与实现思路
+
+在 PostgreSQL 19 中，我主要完成了以下几类典型路径的流式读改造。
+
+**（1）Hash 索引批量删除**
+
+重构 Hash 索引批量删除（hashbulkdelete），让 VACUUM 清理 Hash 索引死元组时能够在处理当前 bucket 的同时，提前预取后续需要访问的页面。
+
+相关 Commit：bfa3c4f106
+
+**（2）GIN 索引清理**
+
+GIN 索引常用于 JSONB、数组和全文检索，单行往往对应大量索引项，索引体积可能较大。
+
+将其清理流程接入流式读并与 Buffer Access Strategy 对齐，有助于缓解超大索引超出内存时的清理瓶颈。
+
+相关 Commit：6c228755a
+
+**（3）Bloom 索引清理与批量删除**
+
+将 `contrib/bloom` 中 `blbulkdelete()` 和 `blvacuumcleanup()` 的同步读循环替换为流式读等价实现。
+
+相关 Commit：d841ca2d14
+
+**（4）pgstattuple 扩展（含 pgstatindex 等函数）**
+
+改造覆盖 B-tree 索引的 `pgstatindex()`、Hash 索引的 `pgstathashindex()`，以及估算表膨胀的 `pgstattuple_approx()`。后者仍会通过可见性映射跳过对所有事务都可见的页面。
+
+改造的核心思路，是把“边计算边同步读取”解耦为“回调提供块号序列 + `read_stream` 内部自动前瞻预取与 I/O 合并”。
+
+```c
+/* 改造前：传统的逐页同步阻塞模式 */
+for (BlockNumber blkno = start; blkno < nblocks; blkno++)
+{
+    Buffer buf = ReadBufferExtended(rel, MAIN_FORKNUM, blkno,
+                                    RBM_NORMAL, strategy);
+    /* 处理页面 ... */
+    ReleaseBuffer(buf);
+}
+```
+
+```c
+/* 改造后：基于 read_stream 的流式预取模式（核心流程示意） */
+BlockRangeReadStreamPrivate range = {start, nblocks};
+Buffer buf;
+ReadStream *stream = read_stream_begin_relation(
+    READ_STREAM_MAINTENANCE | READ_STREAM_FULL |
+    READ_STREAM_USE_BATCHING,
+    strategy, rel, MAIN_FORKNUM,
+    block_range_read_stream_cb, &range, 0);
+while ((buf = read_stream_next_buffer(stream, NULL)) != InvalidBuffer)
+{
+    /* 处理当前页面时，底层可以提前预取后续页面 */
+    ReleaseBuffer(buf);
+}
+read_stream_end(stream);
+```
+
+示例采用 PostgreSQL 19 的 [GIN 清理路径](https://github.com/postgres/postgres/blob/REL_19_0/src/backend/access/gin/ginvacuum.c)所用的标志组合。回调按顺序提供从 start 到 nblocks（不含）的块号。三个标志分别指定维护任务的 I/O 并发设置、完整扫描和批量提交 I/O。这里省略了页面加锁与处理逻辑，其他扫描路径应按需选择[标志位](https://github.com/postgres/postgres/blob/REL_19_0/src/include/storage/read_stream.h)。
+
+### 性能对比数据与实际价值
+
+流式预取和异步 I/O 带来的性能收益与缓存命中率、存储延迟等因素密切相关。
+
+在全内存、热缓存或极低延迟的本地 NVMe 存储环境中，与同步读取的性能差距可能较小；但在冷缓存、超大索引、云盘或高延迟机械硬盘（HDD）等场景下，流式读能够带来更加明显的性能收益。
+
+| 改造模块 | 测试场景 | 性能提升结果 |
+| --- | --- | --- |
+| Bloom 索引 VACUUM / 批量删除（d841ca2d14） | 用 `dm_delay` 模拟存储延迟，设置 `debug_io_direct`=data | 运行时间缩短约 30%，I/O 操作次数明显减少 |
+| GIN 索引 VACUUM 清理（6c228755a） | `shared_buffers` 为 16 GiB，对比 PostgreSQL 19 与 18.6 的 GIN 索引清理阶段 | 按三次测试的耗时中位数计算，21.30 GiB 时加速 1.27 倍，26.62 GiB 时加速 2.20 倍 |
+| pgstattuple 扩展 | `pgstattuple_small`（2 万行），模拟磁盘延迟，分别使用 `io_uring` 和 worker | 执行耗时从约 60 秒降至约 11 秒，减少约 82%，加速比约为 5.45 倍 |
+
+![PostgreSQL 流式读基准测试](/images/blog/pg19-streaming-replication-async-io/fig-3.webp)
+
+上述性能数据来自特定测试环境，实际性能收益会因硬件配置、缓存命中率、数据规模、I/O 配置及工作负载等因素而有所不同。
+
+维护任务（VACUUM）和膨胀检查（pgstattuple）往往是生产库在业务低谷期较为耗时的环节。
+
+将这些核心路径接入 `read_stream` 后，用户升级到 PostgreSQL 19，无需修改业务 SQL，即可在适用的配置和负载条件下获得流式预取与异步 I/O 带来的维护性能收益。
+
+相关提交：[Hash 批量删除](https://postgr.es/c/bfa3c4f106b1fb858ead1c8f05332f09d34f664a) · [GIN 清理](https://postgr.es/c/6c228755add8f0714677440d53a160f9ed332902) · [Bloom 位图扫描](https://postgr.es/c/4c910f3bbe92aa4e84ff15fa27b4de2da0d7ae50) · [Bloom 清理](https://postgr.es/c/d841ca2d149666b823525e7f5258efd9ef9d7fb1) · [pgstatindex 与 pgstathashindex](https://postgr.es/c/213f0079b3415ad8f5f0a62d119ed1f0a448ad8f) · [`pgstattuple_approx`](https://postgr.es/c/ae58189a4d523f0156ebe30f4534180555669e88)
+
+测试来源：[Bloom 提交说明](https://postgr.es/c/d841ca2d149666b823525e7f5258efd9ef9d7fb1) · [GIN 跨版本实测及对比图（Rich Yen）](https://techcommunity.microsoft.com/blog/adforpostgresql/postgresql-19-gin-vacuum-when-the-index-outgrows-the-cache/4575283) · [pgstattuple 原始数据（Michael Paquier）](https://www.postgresql.org/message-id/abUw12rWiI-ajy5v%40paquier.xyz)
+
+表中 pgstattuple 的 5.45 倍按约 60 秒和 11 秒估算。按原始计时，`io_uring` 从 60.84 秒降至 10.95 秒（5.56 倍），worker 从 60.58 秒降至 11.47 秒（5.28 倍）。GIN 数据反映两个版本的整体差异，无法单独量化这一个补丁的贡献。
+
+## 03 pg_stat_recovery：给恢复与备库状态拍一张“原子快照”
+
+### 技术背景与痛点
+
+在 PostgreSQL 19 之前，监控备库健康度、构建高可用切换（Failover）或排查崩溃恢复及 PITR 进度，通常需要在一条 SQL 中组合多个独立的监控函数：
+
+```sql
+-- PostgreSQL 19 之前的常见写法：
+-- 多次独立函数调用，获取的状态不一定对应同一时刻
+SELECT pg_is_in_recovery(),
+       pg_last_wal_replay_lsn(),
+       pg_last_xact_replay_timestamp(),
+       pg_get_wal_replay_pause_state();
+```
+
+这个方案的问题在于：各个函数独立读取恢复相关状态。在高速回放的备库上，前后两次函数调用之间，WAL 可能已经推进了一段距离，导致采集到的 LSN、最后回放事务时间与暂停状态等信息并不完全对应同一时刻。
+
+此外，像是否已触发升主（`promote_triggered`）、当前 WAL 接收数据块的起始时间等底层状态，此前也没有统一的 SQL 暴露渠道。
+
+### 实现思路与用法
+
+在 PostgreSQL 19 中，我与 Shinya Kato、Michael Paquier 等社区成员协作，引入了 `pg_stat_recovery` 系统视图及其底层函数 `pg_stat_get_recovery()`（Commit：01d485b1）。
+
+该实现通过统一的状态采集机制，获取恢复控制结构中的关键状态，对外以最多一行记录的形式呈现。
+
+当服务器不处于恢复状态，或者查询用户不具备 `pg_read_all_stats` 角色的相应权限时，该视图返回空结果集。
+
+视图覆盖以下 9 个核心字段：
+
+| 分类 | 字段 |
+| --- | --- |
+| 提升与暂停状态 | `promote_triggered`、`pause_state` |
+| WAL 回放进度与时间线 | `last_replayed_read_lsn`、`last_replayed_end_lsn`、`last_replayed_tli`、`replay_end_lsn`、`replay_end_tli` |
+| 时间维度追踪 | `recovery_last_xact_time`、`current_chunk_start_time` |
+
+现在，运维人员和监控采集系统只需一条查询，就可以获取统一的恢复状态信息：
+
+```sql
+SELECT * FROM pg_stat_recovery;
+```
+
+在 psql 中，也可以通过 `\gx` 以扩展显示格式查看结果：
+
+```sql
+SELECT * FROM pg_stat_recovery \gx
+```
+
+这一改进有助于避免分别调用多个监控函数所产生的恢复状态采集不一致问题，为 Patroni 等高可用组件的选主决策、复制延迟监控以及恢复排障提供更加可靠、统一的底层数据支持。
+
+相关资料：
+
+[PostgreSQL 19 官方文档：`pg_stat_recovery`](https://www.postgresql.org/docs/19/monitoring-stats.html#MONITORING-PG-STAT-RECOVERY)
+
+这里的“原子快照”只指这九个字段。`pg_stat_get_recovery()` 在持有同一把自旋锁 `XLogRecoveryCtl->info_lck` 期间，一次性复制这九个值，释放锁后再构造结果行。恢复状态和权限检查在加锁前完成。其他视图或后续查询取得的数据，可能已经对应另一个时刻。
+
+相关资料：[引入 `pg_stat_recovery`](https://postgr.es/c/01d485b142e4c89aef79da9fd60f203c1bd4458b) · [修正时间字段顺序](https://postgr.es/c/2d4ead6f4bd0e30df15dc0ae654c9ce573f41bed) · [社区讨论](https://www.postgresql.org/message-id/CABPTF7W%2BNody-%2BP9y4PNk37-QWuLpfUrEonHuEhrX%2BVx9Kq%2BKw%40mail.gmail.com)
+
+## 04 其他 PostgreSQL 19 贡献简述
+
+除了上述三个重点技术方向，在 PostgreSQL 19 开发周期中，我还推进了以下几项聚焦可观测性、客户端工具及内核稳定性的改进。
+
+### 补齐 commit_delay 与 WAL 推进等待事件
+
+新增 Timeout 类型的 CommitDelay 等待事件（Waiting for commit delay before WAL flush），以及面向 WAL 写入与刷盘等待的 WaitForWalWrite、WaitForWalFlush 事件。
+
+此前，在调优 `commit_delay` 和 `commit_siblings` 等组提交参数时，缺乏能够直接反映相关等待时间的观测指标。
+
+现在，可以通过 `pg_stat_activity` 观察相关等待事件，进一步区分主动等待组提交凑批的时间与其他 WAL 处理相关的等待，为性能分析和参数调优提供更加细粒度的观测依据。
+
+当 fsync 开启、`commit_delay` 大于零且其他活跃事务数达到 `commit_siblings` 门槛时，负责刷盘的进程会先短暂休眠，给其他事务留出一起提交的机会。CommitDelay 只覆盖这段休眠。我增加的两个 IPC 事件则用于 `WAIT FOR LSN`：WaitForWalWrite 等待备库写入到目标位置，WaitForWalFlush 等待主库或备库刷盘到目标位置。它们反映的是会话正在等什么，不能直接用来衡量磁盘 I/O 耗时或锁争用。
+
+相关提交：[CommitDelay（Rafia Sabih）](https://postgr.es/c/3cb5808bd11c5a7ef697922335f7642f643a4e7f) · [WAL 写入与刷盘等待（周煦能）](https://postgr.es/c/7a39f43d885b44a78f366aa50535944c4e38bdbb)
+
+### pg_stat_wal_receiver.status 新增 connecting 状态
+
+过去，WAL 接收进程刚启动就会显示为 streaming，此时可能还没连上上游。我为它增加了 connecting 状态。初次启动或重新请求流复制时，只有上游接受复制请求、进入 `COPY_BOTH` 模式后，状态才会变为 streaming。这样，排查高延迟链路上的复制问题时，就能区分连接尚在建立和已经可以接收 WAL 这两个阶段。[相关提交](https://postgr.es/c/a36164e7465fd1e10e94569e9c1c07656e38a9de)
+
+### psql 命令补全相关改进
+
+我为 psql 增加了 `WAIT FOR LSN` 的 Tab 补全。手动输入目标 LSN 后，按 Tab 可补全 WITH，在括号内可提示 MODE、TIMEOUT 和 `NO_THROW`。输入 MODE 后，还能列出四种可选值，方便在主备库上切换等待方式，减少拼写错误。[命令补全](https://postgr.es/c/a1f7f91be2c24c0a9e8d5b9e75bc43437d5476c2) · [MODE 补全](https://postgr.es/c/76948337f724fe92c937d3ccefe2cd08a45f4734)
+
+### 边界修复与社区评审
+
+参与排查并修复了过时复制槽（Obsolete Replication Slot）并发删除时的共享内存竞态隐患，以及多项 `WAIT FOR LSN` 和 `read_stream` 的边界修复与 Patch Review 工作。
+
+这些工作虽然并不都以独立的新功能形式呈现，但对于提高 PostgreSQL 内核的稳定性和可靠性同样具有重要意义。
+
+代表性提交：[避免删除过期同步槽后再访问已复用的槽位](https://postgr.es/c/bdae2c20e88d80c63bd8de2c57aebd9cea590bc7) · [唤醒后重新登记等待者](https://postgr.es/c/0ec36f4ba325062882eb7a36b8f815e85ff8c123) · [`read_stream` 拆分 I/O 修复（参与评审）](https://postgr.es/c/b421223172a28db2e724d5e35304097fe68a1e38)
+
+## 写在最后
+
+回顾在 PostgreSQL 19 上的这些贡献——从用 `WAIT FOR LSN` 减少应用层轮询、避免快照死锁，到用 `read_stream` 释放索引维护与统计扩展的 I/O 潜力，再到用 `pg_stat_recovery` 和精细化等待事件补齐可观测性短板——每一项改进的起点，其实都来自对真实生产运维与并发场景的观察。
+
+**PostgreSQL 社区严谨的工程文化和开放的评审机制，让这些从一线痛点出发的想法得以反复打磨，最终沉淀进核心版本。**
+
+后续在 PostgreSQL 20 的开发周期中，我也会继续沿着异步 I/O 生态扩展与高可用复制机制的方向持续深耕。
+
+欢迎大家升级体验 PostgreSQL 19，也期待在接下来的直播里和大家更深入地聊聊这些技术改进背后的细节与踩坑故事。

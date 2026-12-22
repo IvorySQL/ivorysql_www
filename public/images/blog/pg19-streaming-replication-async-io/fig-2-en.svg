@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="785" viewBox="0 0 1280 785" role="img" font-family="Arial, Helvetica, sans-serif">
+  <title>How WAIT FOR LSN waits and wakes sessions</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path fill="#f6b23c" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+  </defs>
+  <rect width="100%" height="100%" fill="#000"/>
+  <text x="46" y="60" fill="#f7f9fc" font-size="39" font-weight="700" text-anchor="start">How WAIT FOR LSN waits and wakes sessions</text>
+  <text x="1234" y="55" fill="#c7ccd5" font-size="21" font-weight="400" text-anchor="end">PostgreSQL 19</text>
+  <path d="M45 84 H1235" stroke="#728090" fill="none" stroke-width="1"/>
+  <text x="195" y="126" fill="#f7f9fc" font-size="23" font-weight="700" text-anchor="middle">Waiting session</text>
+  <text x="640" y="126" fill="#f7f9fc" font-size="23" font-weight="700" text-anchor="middle">Shared memory</text>
+  <text x="1085" y="126" fill="#f7f9fc" font-size="23" font-weight="700" text-anchor="middle">Processes advancing WAL</text>
+  <rect x="50" y="154" width="290" height="113" rx="14" stroke="#dfe4ec" stroke-width="1.6" fill="#121419"/>
+  <text x="195" y="189" fill="#f7f9fc" font-size="19" font-weight="700" text-anchor="middle" font-family="Consolas, Menlo, monospace">WAIT FOR LSN '0/400'</text>
+  <text x="195" y="222" fill="#c7ccd5" font-size="18" font-weight="400" text-anchor="middle">Example target 0/400</text>
+  <text x="195" y="246" fill="#c7ccd5" font-size="18" font-weight="400" text-anchor="middle">ProcNumber 12</text>
+  <path d="M195 268 V329" stroke="#f6b23c" fill="none" stroke-width="3" marker-end="url(#arrow)"/>
+  <rect x="50" y="335" width="290" height="95" rx="14" stroke="#dfe4ec" stroke-width="1.6" fill="#121419"/>
+  <text x="195" y="374" fill="#f7f9fc" font-size="21" font-weight="700" text-anchor="middle">Check current LSN</text>
+  <text x="195" y="406" fill="#c7ccd5" font-size="18" font-weight="400" text-anchor="middle">Return success if reached</text>
+  <path d="M195 431 V507" stroke="#f6b23c" fill="none" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="208" y="451" fill="#c7ccd5" font-size="16" font-weight="400" text-anchor="start">Not reached</text>
+  <text x="208" y="473" fill="#c7ccd5" font-size="16" font-weight="400" text-anchor="start">Requeue</text>
+  <text x="208" y="493" fill="#c7ccd5" font-size="16" font-weight="400" text-anchor="start">if needed</text>
+  <rect x="50" y="513" width="290" height="95" rx="14" stroke="#dfe4ec" stroke-width="1.6" fill="#121419"/>
+  <text x="195" y="552" fill="#f7f9fc" font-size="21" font-weight="700" text-anchor="middle" font-family="Consolas, Menlo, monospace">WaitLatch()</text>
+  <text x="195" y="582" fill="#c7ccd5" font-size="18" font-weight="400" text-anchor="middle">Sleep until woken</text>
+  <path d="M50 560 H22 V380 H47" stroke="#f6b23c" fill="none" stroke-width="3" marker-end="url(#arrow)"/>
+<g transform="translate(39 468) rotate(-90)">
+  <text x="0" y="0" fill="#f6b23c" font-size="15" font-weight="400" text-anchor="middle">Recheck</text>
+</g>
+  <path d="M341 211 H424" stroke="#f6b23c" fill="none" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="385" y="180" fill="#f6b23c" font-size="15" font-weight="400" text-anchor="middle">Lock and</text>
+  <text x="385" y="199" fill="#f6b23c" font-size="15" font-weight="400" text-anchor="middle">enqueue</text>
+  <rect x="430" y="154" width="420" height="454" rx="14" stroke="#dfe4ec" stroke-width="1.6" fill="#121419"/>
+  <text x="640" y="190" fill="#f7f9fc" font-size="21" font-weight="700" text-anchor="middle">One pairing heap per wait mode</text>
+  <text x="545" y="228" fill="#f6b23c" font-size="18" font-weight="400" text-anchor="middle" font-family="Consolas, Menlo, monospace">standby_replay</text>
+  <text x="740" y="228" fill="#c7ccd5" font-size="18" font-weight="400" text-anchor="middle" font-family="Consolas, Menlo, monospace">standby_write</text>
+  <text x="545" y="260" fill="#c7ccd5" font-size="18" font-weight="400" text-anchor="middle" font-family="Consolas, Menlo, monospace">standby_flush</text>
+  <text x="740" y="260" fill="#c7ccd5" font-size="18" font-weight="400" text-anchor="middle" font-family="Consolas, Menlo, monospace">primary_flush</text>
+  <path d="M450 283 H830" stroke="#728090" fill="none" stroke-width="1"/>
+  <text x="640" y="316" fill="#f7f9fc" font-size="18" font-weight="400" text-anchor="middle">An atomic variable caches each heap’s</text>
+  <text x="640" y="339" fill="#f7f9fc" font-size="18" font-weight="400" text-anchor="middle">minimum target LSN</text>
+  <text x="640" y="375" fill="#f6b23c" font-size="17" font-weight="400" text-anchor="middle" font-family="Consolas, Menlo, monospace">minWaitedLSN[standby_replay] = 0/400</text>
+  <path d="M640 421 V387" stroke="#f6b23c" fill="none" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="652" y="407" fill="#c7ccd5" font-size="16" font-weight="400" text-anchor="start">O(1) root lookup</text>
+  <path d="M640 485 V501 M540 520 V501 H740 V520" stroke="#728090" fill="none" stroke-width="1"/>
+  <rect x="558" y="421" width="164" height="64" rx="9" stroke="#f6b23c" stroke-width="1.6" fill="#251e14"/>
+  <text x="640" y="447" fill="#f6b23c" font-size="20" font-weight="700" text-anchor="middle" font-family="Consolas, Menlo, monospace">0/400</text>
+  <text x="640" y="470" fill="#c7ccd5" font-size="16" font-weight="400" text-anchor="middle" font-family="Consolas, Menlo, monospace">ProcNumber 12</text>
+  <rect x="458" y="520" width="164" height="64" rx="9" stroke="#728090" stroke-width="1.6" fill="#181b20"/>
+  <text x="540" y="546" fill="#f7f9fc" font-size="20" font-weight="700" text-anchor="middle" font-family="Consolas, Menlo, monospace">0/600</text>
+  <text x="540" y="569" fill="#c7ccd5" font-size="16" font-weight="400" text-anchor="middle" font-family="Consolas, Menlo, monospace">ProcNumber 17</text>
+  <rect x="658" y="520" width="164" height="64" rx="9" stroke="#728090" stroke-width="1.6" fill="#181b20"/>
+  <text x="740" y="546" fill="#f7f9fc" font-size="20" font-weight="700" text-anchor="middle" font-family="Consolas, Menlo, monospace">0/800</text>
+  <text x="740" y="569" fill="#c7ccd5" font-size="16" font-weight="400" text-anchor="middle" font-family="Consolas, Menlo, monospace">ProcNumber 25</text>
+  <rect x="940" y="154" width="290" height="128" rx="14" stroke="#dfe4ec" stroke-width="1.6" fill="#121419"/>
+  <text x="954" y="186" fill="#f7f9fc" font-size="17" font-weight="700" text-anchor="start">Startup</text>
+  <text x="1217" y="186" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="end">Standby replay</text>
+  <text x="954" y="222" fill="#f7f9fc" font-size="17" font-weight="700" text-anchor="start">WAL receiver</text>
+  <text x="1217" y="222" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="end">Write / flush¹</text>
+  <text x="954" y="258" fill="#f7f9fc" font-size="17" font-weight="700" text-anchor="start">WAL writer / backend</text>
+  <text x="1217" y="258" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="end">Flush²</text>
+  <path d="M1085 282 V330" stroke="#f6b23c" fill="none" stroke-width="3" marker-end="url(#arrow)"/>
+  <rect x="940" y="335" width="290" height="95" rx="14" stroke="#f6b23c" stroke-width="1.6" fill="#21190f"/>
+  <text x="1085" y="370" fill="#f7f9fc" font-size="20" font-weight="700" text-anchor="middle">Current LSN ≥ minimum?</text>
+  <text x="1085" y="405" fill="#f6b23c" font-size="18" font-weight="400" text-anchor="middle">If not, return without locking</text>
+  <path d="M851 381 H935" stroke="#f6b23c" fill="none" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="895" y="348" fill="#f6b23c" font-size="15" font-weight="400" text-anchor="middle">Lock-free</text>
+  <text x="895" y="367" fill="#f6b23c" font-size="15" font-weight="400" text-anchor="middle">read</text>
+  <path d="M1085 430 V475" stroke="#f6b23c" fill="none" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="1100" y="461" fill="#c7ccd5" font-size="16" font-weight="400" text-anchor="start">Reached</text>
+  <rect x="940" y="480" width="290" height="128" rx="14" stroke="#dfe4ec" stroke-width="1.6" fill="#121419"/>
+  <text x="1085" y="511" fill="#f7f9fc" font-size="20" font-weight="700" text-anchor="middle">Acquire WaitLSNLock</text>
+  <text x="1085" y="541" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="middle">Remove ready nodes in batches.</text>
+  <text x="1085" y="565" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="middle">Record process numbers, update</text>
+  <text x="1085" y="589" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="middle">the minimum and release the lock.</text>
+  <path d="M940 546 H855" stroke="#f6b23c" fill="none" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="895" y="512" fill="#f6b23c" font-size="15" font-weight="400" text-anchor="middle">Update</text>
+  <text x="895" y="532" fill="#f6b23c" font-size="15" font-weight="400" text-anchor="middle">heap</text>
+  <path d="M1085 609 V654 H195 V613" stroke="#f6b23c" fill="none" stroke-width="3" marker-end="url(#arrow)"/>
+  <rect x="268" y="629" width="744" height="50" rx="25" stroke="#f6b23c" stroke-width="1.6" fill="#000"/>
+  <text x="640" y="661" fill="#f7f9fc" font-size="20" font-weight="700" text-anchor="middle">After unlocking each batch, call SetLatch() for each waiting session.</text>
+  <path d="M45 695 H1235" stroke="#728090" fill="none" stroke-width="1"/>
+  <text x="640" y="720" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="middle">¹ On the standby.    ² On the primary.    Wait events in pg_stat_activity: WaitForWalReplay, WaitForWalWrite and WaitForWalFlush.</text>
+  <text x="640" y="755" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="middle">On a standby, standby_write and standby_flush use the replay position as a floor. WAL replayed from the archive need not be received again.</text>
+</svg>

@@ -1,0 +1,817 @@
+---
+slug: "postgresql-linux-connection-cost"
+title: "Can More Connections Make PostgreSQL Slower? A Deep Dive into Connection Overhead in Linux and PostgreSQL | HOW 2026 Technical Talk"
+date: "2026-12-11"
+author: "Josef Machytka"
+category: "PostgreSQL"
+image: "/images/blog/covers/postgresql-linux-connection-cost.webp"
+tags: ["PostgreSQL", "Linux", "HOW 2026", "NUMA", "Huge Pages"]
+description: "Josef Machytka uses Linux and PostgreSQL measurements to explain how page tables, NUMA, CPU scheduling, and memory allocation affect performance at high connection counts."
+---
+
+Connection counts are an unavoidable topic in day-to-day PostgreSQL operations.
+
+As businesses grow and application traffic increases, many developers and DBAs raise `max_connections` in the hope that the database will be able to handle more concurrent requests.
+
+Increasing the connection count does not necessarily improve database throughput, however. In some scenarios, even when the server still has memory available, too many connections can increase query latency, reduce transaction throughput, or even exhaust system resources.
+
+Why are PostgreSQL connections relatively expensive? How much memory does a database connection actually use? And how do huge pages, NUMA architecture, and the Linux CPU scheduler affect database performance?
+
+On April 28, 2026, at the **HOW 2026 PostgreSQL & IvorySQL Ecosystem Conference**, **Josef Machytka**, a PostgreSQL expert at Germany’s credativ GmbH, gave a technical talk titled “Linux and PostgreSQL in the Multiverse of Connections: Why Are PostgreSQL Connections Expensive?”
+
+Drawing on more than 33 years of experience working with databases, Josef Machytka analyzed resource consumption and performance bottlenecks at high PostgreSQL connection counts from the perspectives of both the operating system and the database engine. He used hands-on tests to suggest ways to improve connection management.
+
+The talk also included NUMA tests he ran on an ARM64 Phytium server supplied by Highgo. Josef Machytka specifically thanked the IvorySQL community for supporting his participation in the conference and Highgo for providing the hardware test environment.
+
+![Opening slide of Josef Machytka’s HOW 2026 talk](/images/blog/postgresql-linux-connection-cost/fig-01.webp)
+
+The talk focused primarily on PostgreSQL 18, Linux 6.x kernels, and the x86-64 architecture. The NUMA section drew on tests with an ARM64 Phytium server and the Kylin operating system.
+
+## 1. Why are PostgreSQL connections relatively expensive?
+
+### 1. PostgreSQL’s multiprocess architecture
+
+PostgreSQL uses a multiprocess architecture. In typical Linux deployments, each client connection usually has its own backend process.
+
+When a client connects, the main PostgreSQL server process creates a corresponding backend to handle authentication, SQL parsing, query execution, transaction management, and other work.
+
+The database also runs auxiliary processes or background workers for tasks such as checkpointing, background writes, WAL writes, and autovacuum.
+
+This architecture has clear advantages.
+
+- Different backends have independent virtual address spaces.
+- Process-private memory is well isolated.
+- PostgreSQL can use the operating system’s mature process scheduling and resource management mechanisms.
+- It helps reduce the risk that certain memory access errors will directly affect another process’s private address space.
+
+A multiprocess architecture also carries a resource cost.
+
+Each backend needs to maintain its own runtime state and private memory, access the database’s shared memory, and take part in interprocess synchronization and coordination.
+
+As the number of connections grows, the system may face greater page table and CPU scheduling overhead, cache pressure, and contention for shared resources inside the database.
+
+![Processes and threads](/images/blog/postgresql-linux-connection-cost/fig-02.webp)
+
+Josef Machytka noted that in some customer environments he had worked with, performance degradation became noticeable at 300–400 PostgreSQL connections.
+
+This is no fixed limit on PostgreSQL connections. How many connections a system can actually support depends heavily on server configuration, the proportion of active connections, query complexity, storage performance, and database version.
+
+What matters more than the total connection count alone is understanding what the connections are actually doing and how they consume system resources.
+
+### 2. How do processes share data?
+
+Although PostgreSQL backends have independent virtual address spaces, they do not operate entirely independently.
+
+Multiple processes need to cooperate through shared memory to access shared buffers, lock management information, WAL buffers, and other global database state.
+
+Linux offers several shared memory mechanisms, including System V shared memory, POSIX shared memory, and shared memory mappings.
+
+In common modern PostgreSQL configurations on Linux, the main shared memory region, including `shared_buffers`, is usually created with an anonymous shared `mmap`. A small amount of System V shared memory remains in use for tasks such as instance management.
+
+For dynamic shared memory created at runtime, PostgreSQL can also use implementations such as POSIX shared memory.
+
+On Linux, POSIX shared memory is generally associated with `/dev/shm`.
+
+Typically mounted as a `tmpfs` filesystem, `/dev/shm` gives user-space programs a file-based interface to shared memory.
+
+This is particularly important in containerized deployments.
+
+Docker, for example, typically provides 64 MiB of `/dev/shm` space by default. When PostgreSQL performs operations that need dynamic shared memory, such as parallel queries, insufficient space can lead to an error like this one.
+
+```text
+could not resize shared memory segment
+```
+
+You can then check usage of the shared memory filesystem.
+
+```bash
+df -h /dev/shm
+```
+
+For Docker containers, you can adjust the capacity to suit your workload using the `--shm-size` option or the `shm_size` setting in Docker Compose.
+
+The capacity of `/dev/shm` does not directly determine the upper limit of PostgreSQL’s `shared_buffers`. They involve different uses of shared memory.
+
+## 2. An often overlooked memory cost: Linux page tables
+
+With many connections, the page tables Linux uses to manage virtual memory can add substantial overhead on top of the memory allocated by PostgreSQL itself.
+
+This was one of the main issues the talk addressed.
+
+### 1. How are virtual addresses translated into physical addresses?
+
+Modern operating systems generally use virtual memory.
+
+Applications access virtual addresses. The processor and operating system use page tables to translate those addresses into the corresponding physical memory addresses.
+
+On typical x86-64 Linux systems, page tables have four or five levels. Linux describes the mapping hierarchy using the following levels.
+
+| Page table level | Full name |
+|---|---|
+| PGD | Page Global Directory |
+| P4D | Page 4th Level Directory |
+| PUD | Page Upper Directory |
+| PMD | Page Middle Directory |
+| PTE | Page Table Entry |
+
+In a four-level configuration, the P4D level is folded away.
+
+For mappings that use standard 4 KiB pages, address translation normally needs to reach the PTE at the lowest level. On x86-64 systems supporting 2 MiB or 1 GiB huge pages, mappings can terminate at a higher level.
+
+Of course, the CPU does not need to walk the entire page table on every memory access.
+
+To translate addresses more efficiently, processors cache recently used mappings in a translation lookaside buffer (TLB).
+
+Only when a mapping misses in the TLB does the processor have to obtain translation information through a mechanism such as a page table walk. If the mapping has yet to be established, this may also trigger page fault handling.
+
+Page table size, memory page size, and the TLB hit rate all affect how efficiently the system manages memory.
+
+![Standard pages and huge pages](/images/blog/postgresql-linux-connection-cost/fig-03.webp)
+
+### 2. Why does a single copy of shared memory still incur substantial additional memory costs?
+
+PostgreSQL’s `shared_buffers` is a shared buffer area accessed by multiple backends.
+
+Although these processes can map the same physical memory, each has an independent virtual address space and still needs the corresponding address mapping structures.
+
+When `fork()` creates a child process on Linux, it does not simply copy all of the parent’s physical memory. Different processes can continue to access the same physical pages in shared memory regions.
+
+However, as backends gradually access more shared buffers, the associated page table mappings may keep growing.
+
+If the database has a large `shared_buffers` setting and maintains many long-lived connections, the page table memory used to manage these mappings can become a significant additional cost.
+
+Josef Machytka presented a straightforward theoretical calculation.
+
+Assume the system uses standard 4 KiB pages and each page table entry occupies 8 bytes.
+
+For a 1 GiB region, the approximate number of page table entries required is:
+
+```text
+1 GiB ÷ 4 KiB = 262,144
+```
+
+The entries take up approximately this much space:
+
+```text
+262,144 × 8 bytes = 2 MiB
+```
+
+With `shared_buffers` set to 8 GiB, the lowest-level entries needed to map the entire region occupy about 16 MiB.
+
+As connections increase, page table overhead may grow accordingly.
+
+| Backend processes | shared_buffers | Theoretical cost of lowest-level page table entries |
+|---:|---:|---:|
+| 1 | 8 GiB | 16 MiB |
+| 100 | 8 GiB | About 1.56 GiB |
+| 1000 | 8 GiB | About 15.63 GiB |
+
+Under this simplified model, if 1000 backends each establish standard-page mappings covering the entire 8 GiB shared buffer area, the theoretical cost of the lowest-level entries alone can approach 16 GiB.
+
+The shared buffer area itself is only 8 GiB.
+
+These figures illustrate how connection costs extend beyond the private process memory directly observable in PostgreSQL.
+
+This is a theoretical estimate. It assumes that the processes establish complete, independent mappings, excludes the cost of other page table levels, and omits optimizations in specific kernel implementations.
+
+Actual usage depends on which regions the processes access, the kernel implementation, and the state of the mappings, among other factors. Opening a connection does not immediately consume 16 MiB of page table memory.
+
+### 3. Huge pages: an important way to reduce page table overhead
+
+One important way to address this issue is to use huge pages.
+
+Switching the 8 GiB region in the example from standard 4 KiB pages to 2 MiB huge pages substantially reduces the required number of mapping entries.
+
+```text
+8 GiB ÷ 2 MiB = 4096
+```
+
+Assuming each entry still takes 8 bytes, the mapping entries occupy roughly the following amount of space.
+
+```text
+4096 × 8 bytes = 32 KiB
+```
+
+Here is how standard and huge pages compare under the same simplified model.
+
+| Backend processes | Standard 4 KiB pages | 2 MiB huge pages |
+|---:|---:|---:|
+| 1 | 16 MiB | 32 KiB |
+| 100 | About 1.56 GiB | About 3.13 MiB |
+| 1000 | About 15.63 GiB | About 31.25 MiB |
+
+For the same memory region, using 2 MiB huge pages can theoretically reduce the number of leaf-level mapping entries to 1/512 of the original count.
+
+The factor of 512 applies to this part of address mapping overhead. It does not mean the database’s total memory usage falls by a factor of 512.
+
+Huge pages can also expand the amount of memory the TLB covers, helping reduce pressure on the TLB and the cost of address translation.
+
+Using huge pages appropriately is important for PostgreSQL instances with a large `shared_buffers` setting and many backends.
+
+### 4. How can you inspect and configure huge pages?
+
+On Linux, the following command displays system page table and huge page information.
+
+```bash
+grep -E 'PageTables|HugePages|Hugepagesize|Hugetlb' /proc/meminfo
+```
+
+You can also specify a process ID to inspect a particular process’s page table memory usage.
+
+```bash
+grep VmPTE /proc/12345/status
+```
+
+Replace `12345` with the actual PID of the PostgreSQL backend.
+
+In PostgreSQL 18, you can check the relevant settings and status with the following SQL.
+
+```sql
+SHOW shared_buffers;
+SHOW shared_memory_type;
+SHOW huge_pages;
+SHOW huge_pages_status;
+SHOW huge_page_size;
+SHOW shared_memory_size_in_huge_pages;
+```
+
+PostgreSQL’s `huge_pages` parameter controls whether the server explicitly requests huge pages for its main shared memory region.
+
+It has three principal settings.
+
+- `try` attempts to use huge pages and falls back to standard pages if allocation fails.
+- `on` requires huge pages. The server fails to start if it cannot obtain them.
+- `off` makes no explicit request for huge pages for the main shared memory region.
+
+On Linux, this feature requires appropriate kernel support and a compatible shared memory implementation. You also need to plan huge page resources in advance.
+
+It is important to distinguish explicit huge pages from Transparent Huge Pages (THP).
+
+System administrators configure the former and PostgreSQL requests them explicitly. The Linux kernel manages the latter automatically, which may involve memory compaction and merging pages.
+
+Josef Machytka recommended prioritizing explicit huge pages and considering disabling THP to reduce latency fluctuations that automatic memory compaction and huge page management can introduce.
+
+The PostgreSQL documentation also notes that THP has caused PostgreSQL performance degradation on some Linux versions and in some user environments, and therefore discourages its use.
+
+Test the actual configuration with your operating system version, memory capacity, and workload.
+
+## 3. Does NUMA architecture affect PostgreSQL performance?
+
+As server CPU core counts and memory capacity increase, non-uniform memory access (NUMA) architectures are becoming more common.
+
+A NUMA system organizes CPU and memory resources into multiple nodes.
+
+A CPU core typically accesses memory on its local node with lower latency than remote memory on other nodes.
+
+Some NUMA nodes may have no local memory. Topology and access costs also vary from server to server.
+
+This raises a question.
+
+**Given PostgreSQL’s multiprocess architecture and large shared memory regions, should we explicitly bind CPU and memory to specific NUMA nodes?**
+
+### 1. NUMA tests on a Phytium server
+
+To investigate, Josef Machytka ran tests on an ARM64 Phytium server provided by Highgo.
+
+The talk described the following test environment.
+
+| Component | Test configuration |
+|---|---|
+| Processor | Phytium FT-2000+/64 |
+| CPU architecture | ARM64 |
+| CPU cores | 64 cores |
+| System memory | About 62 GB |
+| NUMA nodes | 8 |
+| Memory distribution | 4 nodes with local memory and 4 without |
+| Operating system | Kylin Advanced Server Operating System V10 |
+| Linux kernel | 4.19.90 |
+| Database environment | IvorySQL based on PostgreSQL 18.3 |
+
+![NUMA topology and node distances on the ARM64 Phytium server](/images/blog/postgresql-linux-connection-cost/fig-05.webp)
+
+Memory access distances varied between NUMA nodes in this environment.
+
+The NUMA distances reported by the operating system do not translate directly into actual memory access latency. Neither can they directly predict the percentage drop in database query performance.
+
+The speaker therefore ran database workloads to see how different resource binding methods performed.
+
+### 2. NUMA binding strategies for PostgreSQL
+
+On Linux, mechanisms such as NUMA memory policies and CPU affinity can restrict which resources PostgreSQL uses.
+
+Examples include the following.
+
+- Restrict both CPUs and memory to specified NUMA nodes.
+- Restrict only the nodes used for memory allocation.
+- Use an interleaved memory allocation policy.
+- Leave resources unbound and let the operating system manage them under its default policies.
+
+Because the main server process normally forks PostgreSQL backends, its CPU affinity and memory policies can affect processes created later.
+
+Resource binding can confine different database instances to different sets of CPU and memory resources.
+
+This can be useful when running multiple database instances on a single large NUMA server and isolating their resources.
+
+Binding policies can also introduce new problems.
+
+If the specified nodes have too little available memory for the database’s shared memory, backend private memory, and other resource needs, memory allocation may fail or other runtime problems may occur.
+
+Evaluating NUMA binding therefore requires looking beyond CPU core counts to the actual memory capacity of each node and the memory allocation policy.
+
+### 3. Test results: performance varied by about 2%–6%
+
+Josef Machytka tested several configurations on the Phytium server, both with and without NUMA binding.
+
+According to the results he presented, benchmark results for the typical application workloads he selected varied by about 2%–6% across strategies. No strategy showed a consistent performance advantage.
+
+In tests using interleaved memory allocation across multiple nodes, the speaker also observed no obvious NUMA performance penalty.
+
+Based on these experiments, he concluded that for the typical workloads tested, the main benefit of explicit NUMA binding was resource isolation. Performance gains were not guaranteed.
+
+These results apply only to the hardware and test workloads described in the talk.
+
+Different processor architectures, memory access topologies, database sizes, and workloads may produce different results.
+
+For PostgreSQL tuning in a NUMA environment, it therefore makes sense to run tests first instead of assuming that binding or leaving resources unbound will always be faster.
+
+## 4. CPU scheduling: Why does the number of active connections matter more than the total?
+
+Alongside memory management, CPU scheduling has a major impact on performance at high connection counts.
+
+### 1. The cost of context switching
+
+In PostgreSQL’s multiprocess architecture, multiple backends can be runnable at the same time, while the number of CPU cores is usually limited.
+
+The operating system uses a scheduler to allocate CPU time among tasks.
+
+When a CPU switches from one task to another, it has to save and restore the relevant execution state. This is called a context switch.
+
+Context switching can involve:
+
+- Saving and restoring CPU registers and other execution state
+- The overhead of running the operating system scheduler
+- Changes in CPU cache locality
+- TLB management overhead when switching between address spaces
+
+Modern processors and operating systems have a range of optimizations. For example, systems that support PCID or ASID can reduce some of the cost of flushing the TLB when switching address spaces.
+
+A process switch therefore does not always require flushing the entire TLB.
+
+But when many backends frequently compete for limited CPU resources, scheduling and cache overhead can still build up.
+
+An important distinction here is that idle and active connections affect the CPU differently.
+
+Connections waiting idly do not usually compete continuously for CPU time, although they still use resources such as processes, memory, and database connection slots.
+
+CPU scheduling pressure is most likely to come from large numbers of simultaneously runnable backends and from tasks that frequently wake up and go back to waiting.
+
+In PostgreSQL, you can check connection states in `pg_stat_activity`.
+
+Three common states are listed below.
+
+| Connection state | Meaning | Main resources affected |
+|---|---|---|
+| `active` | Executing a query | CPU, I/O, locks, query memory, and more |
+| `idle` | Outside a transaction, waiting for the client’s next command | Connection slots, processes, memory, and more |
+| `idle in transaction` | In an unfinished transaction, waiting for a client command | May hold locks and interfere with cleanup of old row versions |
+
+An `active` backend may be waiting for a lock, I/O, or another resource. It need not be running on a CPU at that instant.
+
+To assess the actual concurrency load on the database, you also need to look at `wait_event`, CPU utilization, and other system metrics.
+
+### 2. From CFS to EEVDF: Changes in the Linux scheduler
+
+Josef Machytka also discussed a significant change in Linux CPU scheduling.
+
+For many years, Linux used CFS (Completely Fair Scheduler) to allocate CPU time to normal tasks.
+
+The main goal of CFS is to distribute CPU time fairly based on factors such as task weights.
+
+Starting with Linux kernel 6.6, the scheduler for normal tasks began adopting the EEVDF (Earliest Eligible Virtual Deadline First) algorithm.
+
+EEVDF maintains fairness in CPU time allocation over the long term while using task eligibility and virtual deadlines to decide which task runs next. This could improve performance for some latency-sensitive workloads.
+
+That change could have practical implications for PostgreSQL.
+
+For example, some OLTP applications frequently execute large numbers of short transactions and queries. Backends may switch often between running, waiting for network requests, and waiting for other resources.
+
+These bursty workloads are sensitive to scheduling latency and may benefit from the new scheduler.
+
+Analytical queries that keep the CPU busy for long periods may see different benefits. They need to be evaluated under the actual workload.
+
+![CFS and EEVDF schedulers](/images/blog/postgresql-linux-connection-cost/fig-08.webp)
+
+The speaker also mentioned that some customers had observed better performance for short transactions and bursty workloads after upgrading Linux.
+
+These were observations in customer environments. System upgrades typically change other kernel components and software versions too, so the entire performance difference cannot be attributed directly to EEVDF.
+
+### 3. How many active connections should a CPU core handle?
+
+This question comes up often in PostgreSQL performance tuning.
+
+Josef Machytka offered the following rules of thumb in his talk.
+
+| Workload | Suggested starting point for active connections |
+|---|---|
+| OLTP with SSD/NVMe and huge pages enabled | About 2–4 active connections per CPU core |
+| OLTP with spinning disks or without huge pages | Start by evaluating about 1–2 active connections per core |
+| CPU-intensive OLAP with parallel query disabled | About 1 active query connection per core |
+| CPU-intensive OLAP with parallel query enabled | Account for the CPU usage of both the query leader and parallel workers |
+
+For some workloads that frequently run extremely short transactions, each core may be able to handle more active connections efficiently.
+
+These numbers are empirical starting points for performance tests and capacity planning. PostgreSQL imposes no such hard limits.
+
+For example, on a server with 32 CPU cores, starting tests at 3 active connections per core would give about 96 active connections.
+
+This does not mean that `max_connections` must be set to 96 or that the 97th connection will necessarily degrade performance.
+
+The actual configuration still needs to be adjusted based on CPU utilization, I/O waits, the types of queries running concurrently, the proportion of idle connections, and transaction throughput.
+
+Applications with many client connections can also use a connection pooler such as PgBouncer to reuse database connections. This lets them control how many backend connections actually reach the database while preserving the session semantics the application requires.
+
+The goal of connection management is to find a suitable balance between throughput and resource consumption. Simply maximizing `max_connections` will not achieve that.
+
+## 5. How much memory does a PostgreSQL connection actually use?
+
+Many DBAs use the Linux `top` command to monitor the memory usage of PostgreSQL processes.
+
+But if you add up the resident memory reported for every PostgreSQL process, the total can far exceed the physical memory installed on the server.
+
+Why does this happen?
+
+### 1. Understanding VIRT, RSS, and PSS
+
+Linux provides several metrics for describing process memory use.
+
+| Metric | Meaning |
+|---|---|
+| VIRT / VSZ | Size of the process’s virtual address space, including mapped regions that are not resident in physical memory |
+| RSS / RES | Size of the mapped pages currently resident in physical memory, including private and shared pages |
+| SHR | A metric in `top` for resident memory that can be shared |
+| PSS | Resident memory apportioned according to how pages are shared |
+
+RSS includes physical memory that the process does not own exclusively.
+
+For example, when multiple PostgreSQL backends access the same shared buffers, the same physical pages can count toward the RSS of several processes at once.
+
+Simply adding the RSS values together can count shared memory more than once.
+
+PSS (Proportional Set Size) apportions each page’s size according to how it is shared, giving a more accurate picture of the actual footprint of ordinary memory mappings.
+
+PSS still does not capture all system memory consumption. Kernel page tables, some kernel resources, and explicit HugeTLB pages, for example, require other metrics.
+
+### 2. From 20 MB to 8.2 GB: Did the connection really consume that much memory?
+
+Josef Machytka presented actual memory observations from PostgreSQL 18.
+
+The test environment had the following configuration.
+
+```text
+RAM                  = 32 GB
+shared_buffers       = 8 GB
+effective_cache_size = 24 GB
+work_mem             = 64 MB
+```
+
+Here, `effective_cache_size` is an estimate of available cache capacity for the query planner. It does not allocate 24 GB of memory.
+
+After an idle connection was established, `top` showed about 20 MB of RES for the backend.
+
+The speaker then ran a demanding query on that connection, accessing a large number of shared buffers.
+
+When the query finished and the connection returned to idle, `top` showed about 8.2 GB of RES.
+
+![Backend memory before and after the query](/images/blog/postgresql-linux-connection-cost/fig-09.webp)
+
+Looking at RES alone, it seemed that this one connection was using more than 8 GB of memory.
+
+A closer look at Linux’s `/proc/<PID>/smaps` revealed that nearly all of it came from a mapping of PostgreSQL’s main shared memory region.
+
+The backend had accessed a large number of shared buffer pages while running the query. It had not acquired an extra private 8 GB copy of `shared_buffers`.
+
+### 3. Using smaps to break down actual memory usage
+
+The Linux `/proc/<PID>/smaps` interface provides detailed information about each of a process’s memory mappings, including:
+
+- Size of the mapped region
+- RSS and PSS
+- Shared and private pages
+- Clean and dirty pages
+- Swap usage
+
+For example, you can inspect the memory mappings of a particular process with this command:
+
+```bash
+cat /proc/12345/smaps
+```
+
+You can also use `smaps_rollup` for a summary:
+
+```bash
+cat /proc/12345/smaps_rollup
+```
+
+Use the actual process ID and make sure you have the required access permissions.
+
+In the test environment shown in the talk, PostgreSQL’s main shared memory region appeared in `smaps` as a mapping associated with `/dev/zero (deleted)`.
+
+This name depends on how Linux implements the mapping and may differ across PostgreSQL deployments.
+
+After analyzing `smaps` data for multiple backends and excluding the main shared memory mapping, the speaker found considerable variation in the remaining resident memory of idle connections.
+
+Some used just a few MiB. Others that had previously executed demanding queries could still retain nearly 100 MiB of resident memory.
+
+This shows that when assessing the memory cost of PostgreSQL connections, you need to distinguish shared memory from private memory, consider what the connection has done in the past, and check whether the allocator has returned unused space to the operating system.
+
+Reading `smaps` itself also incurs some kernel processing overhead. Avoid sampling large numbers of database processes at excessively high frequencies.
+
+## 6. Where does work_mem go?
+
+`work_mem` is one of the most frequently misunderstood PostgreSQL memory management settings.
+
+A common approach to estimating memory usage is simply to multiply the maximum number of connections by `work_mem`.
+
+For example:
+
+```text
+max_connections × work_mem
+```
+
+This does not accurately reflect the memory PostgreSQL consumes during query execution, much less provide a safe upper bound for total database memory usage.
+
+### 1. work_mem is not a fixed memory allowance per connection
+
+`work_mem` provides a base memory budget for sorts, hashes, and other related query execution operations.
+
+A single query plan can contain several operations that use working memory, such as:
+
+- Sort
+- Hash Join
+- HashAggregate
+- Memoize
+- Some materialization, deduplication, and other related operations
+
+Operations such as sorts may use temporary files on disk when they exceed their memory budgets. Nodes such as Memoize can control memory usage through mechanisms such as cache eviction and do not spill to disk in the same way.
+
+The memory budget for hash operations also depends on `hash_mem_multiplier`. When parallel query is enabled, multiple participating processes may each use working memory.
+
+A complex query can therefore consume several times `work_mem` or even more.
+
+At the same time, setting `work_mem` does not cause an idle connection to preallocate that amount of working memory.
+
+To estimate actual query memory consumption, you need to consider execution plans, the number of concurrent queries, the number of parallel workers, and the memory budgets of different operations together.
+
+### 2. An experiment: Why can a query use more than 4 MB with work_mem set to 4 MB?
+
+To track memory changes while queries ran, Josef Machytka used a script to collect `smaps` data continuously from PostgreSQL backends and plotted the changes in different memory regions.
+
+The experiments used the following configuration.
+
+```text
+RAM            = 32 GB
+JIT            = off
+shared_buffers = 8 GB
+work_mem       = 4 MB
+```
+
+He started with a relatively simple sort query:
+
+```sql
+SELECT *
+FROM generate_series(1, 100000) AS t(val)
+ORDER BY val;
+```
+
+He then increased the size of the data set:
+
+```sql
+SELECT *
+FROM generate_series(1, 100000000) AS t(val)
+ORDER BY val DESC;
+```
+
+In the speaker’s charts, the increases in process memory for the two queries were on the order of 2 and 2.2 times `work_mem`, respectively.
+
+![Memory usage in the two ORDER BY experiments](/images/blog/postgresql-linux-connection-cost/fig-11.webp)
+
+Why might a SQL statement that appears to have just one sort operation use more than one `work_mem` allocation?
+
+In PostgreSQL, both statements involve a Sort operation as well as the generation and processing of results from the set-returning function `generate_series()`.
+
+In the relevant Function Scan execution path in PostgreSQL 18, function results can be materialized in a tuplestore, which also uses `work_mem` as its memory budget.
+
+So even in a seemingly simple SQL statement, storing function results and sorting can consume memory independently.
+
+The talk, however, showed changes in process memory observed through operating system interfaces. It did not measure the memory usage of a single sort node in isolation.
+
+The original materials provided neither complete execution plans nor per-node memory statistics. We cannot conclude that these two execution steps account for the entire increase, or infer that all sorts always consume twice `work_mem`.
+
+What the experiments do show is this:
+
+**The value of `work_mem` alone cannot tell you how much memory a SQL statement will consume overall.**
+
+The second statement generates and sorts 100 million records. It can consume considerable CPU time, temporary disk space, and execution time, so it should only be run in an isolated test environment with sufficient resources.
+
+### 3. Why does memory usage stay high after a query finishes?
+
+In addition to the growth in memory usage during query execution, Josef Machytka observed another phenomenon.
+
+After some queries finished, PostgreSQL had released the relevant execution resources, yet the process’s heap memory usage reported by Linux did not immediately return to its pre-query level.
+
+This behavior is related to PostgreSQL’s internal memory contexts and the behavior of the allocator in the underlying C runtime library.
+
+PostgreSQL uses memory contexts to organize and manage allocations with different lifetimes.
+
+When a query finishes, PostgreSQL typically cleans up or resets the associated execution memory contexts.
+
+But when PostgreSQL frees memory, the underlying allocator does not necessarily return all the corresponding physical pages to the operating system immediately.
+
+For example, on systems that use glibc, small allocations may come from the process heap.
+
+If part of the heap has been freed but other long-lived allocations still occupy space above it, the allocator may be unable to return all the free space simply by shrinking the heap boundary.
+
+That space may remain with the allocator for reuse by future allocations.
+
+By comparison, some larger allocations may use separate `mmap()` regions and behave differently when released.
+
+The allocation method depends on PostgreSQL’s allocation path, the C runtime implementation, dynamic allocation thresholds, and memory fragmentation.
+
+You cannot simply assume that a small `work_mem` always uses `brk()` and a large `work_mem` always uses `mmap()`.
+
+This behavior does not necessarily indicate a memory leak in PostgreSQL either.
+
+If subsequent operations can reuse the memory, the process may simply be holding on to some allocated space that is temporarily idle.
+
+For long-lived database connections, examine actual memory growth trends, query history, and PostgreSQL memory context statistics together.
+
+### 4. How can you assess work_mem more accurately?
+
+For real workloads, you can assess query memory consumption in several complementary ways:
+
+- Use `EXPLAIN (ANALYZE, BUFFERS)` to inspect query execution, paying attention to sort methods, disk spills, and hash information.
+- Use `pg_backend_memory_contexts` to inspect memory context statistics for the current backend.
+- Examine Linux RSS, PSS, and page table metrics together to understand operating system resource usage.
+- Run concurrency tests with different workloads to assess peak memory use and query performance.
+- For specific analytical tasks, consider adjusting `work_mem` at the session or transaction level before raising the global default indiscriminately.
+
+The goal of tuning `work_mem` is to balance query execution efficiency, temporary file overhead, and memory pressure under concurrency.
+
+## 7. Two connection scalability bottlenecks in PostgreSQL internals
+
+Alongside operating system memory and CPU costs, some of PostgreSQL’s own internal mechanisms affect performance at high connection counts.
+
+Josef Machytka closed his talk by focusing on two areas, MVCC snapshot management and relation lock management.
+
+### 1. PostgreSQL 14: Improving MVCC snapshot scalability
+
+PostgreSQL uses MVCC (Multi-Version Concurrency Control) to manage data visibility across transactions.
+
+When accessing data, a transaction uses the relevant snapshot information and transaction status to determine which row versions are visible to the current operation.
+
+Transaction information stored in PostgreSQL row versions, such as `xmin` and `xmax`, plays a key role in visibility checks.
+
+In earlier versions of PostgreSQL, taking an MVCC snapshot involved checking transaction-related state in the shared process array.
+
+With many connections and concurrent transactions, the associated scans, cache accesses, and contention for shared resources such as `ProcArrayLock` could limit database scalability.
+
+Even a large number of idle connections running no queries could impose extra processing costs under the earlier snapshot management mechanism.
+
+PostgreSQL 14 made significant optimizations to this mechanism, improving the memory layout of transaction state data and reusing existing snapshot information when conditions allow. This reduced the cost of taking snapshots in some scenarios with high connection counts.
+
+![Idle connections and MVCC snapshot overhead](/images/blog/postgresql-linux-connection-cost/fig-13.webp)
+
+These improvements help PostgreSQL scale to more connections under the relevant workloads.
+
+MVCC snapshot management still has a cost, however. Nor is transaction throughput guaranteed to scale linearly with connection count in every scenario from PostgreSQL 14 onward.
+
+Connection counts, active transactions, contention for shared resources, and the workload itself all continue to affect overall database performance.
+
+### 2. PostgreSQL 18: Increasing fast-path relation lock capacity
+
+Another easily overlooked performance bottleneck is the cost of managing relation locks.
+
+When PostgreSQL accesses relations such as tables and indexes, it acquires the appropriate locks to ensure correctness during concurrent access and operations on database structures.
+
+PostgreSQL introduced fast-path locking in version 9.2 to reduce the cost of accessing the central shared lock table for common relation locks.
+
+Eligible weak relation locks can use fast-path lock slots associated with a backend, reducing the frequency of access to the central shared lock table.
+
+In PostgreSQL 9.2–17, however, each backend had a fixed allocation of 16 fast-path relation lock slots.
+
+Complex queries involving many tables, indexes, and partitions can easily run up against that limit.
+
+When there are too few fast-path slots, some locks have to be managed through the central shared lock table.
+
+Under high concurrency, this can increase contention for lightweight locks (LWLocks) associated with the lock manager and affect query planning and execution latency.
+
+PostgreSQL 18 made a significant improvement here.
+
+The database now calculates and allocates fast-path lock slots at startup based on `max_locks_per_transaction`, removing the fixed limit of 16.
+
+The PostgreSQL 18 default is:
+
+```text
+max_locks_per_transaction = 64
+```
+
+This gives each backend a total capacity of 64 fast-path lock slots.
+
+Specifically, PostgreSQL 18 uses a grouped hash structure:
+
+- Each group contains 16 fast-path lock slots.
+- The number of groups is calculated from `max_locks_per_transaction` and sized to a power of 2.
+- Up to 1,024 groups are supported, giving each backend up to 16,384 fast-path lock slots.
+- Each relation maps to a group based on its identifier.
+
+Actual fast-path lock capacity therefore does not always equal the configured value of `max_locks_per_transaction`.
+
+Even if some slots are still free overall, a particular group may be full or other fast-path eligibility conditions may be unmet. In either case, some locks may still go into the central shared lock table.
+
+This optimization is particularly relevant for:
+
+- Applications that use many partitioned tables
+- Complex queries involving multiple tables and indexes
+- Workloads that access large numbers of relations concurrently
+- Systems with significant lock management overhead during query planning
+
+The primary purpose of `max_locks_per_transaction` remains sizing the central shared lock table.
+
+It imposes no absolute limit on the number of locks a transaction can hold and does not control the number of row-level locks.
+
+In PostgreSQL 18, raising this setting can increase fast-path lock capacity. It also increases shared memory requirements and requires a database restart to take effect.
+
+Adjust it based on actual lock contention and database object access patterns. Avoid increasing it indiscriminately.
+
+## 8. How can we manage PostgreSQL connections more effectively?
+
+The talk shows how PostgreSQL connection scalability depends on the combined effects of the operating system, hardware architecture, memory configuration, database version, and actual workload. No single parameter determines it.
+
+Josef Machytka’s talk suggests several ways to improve performance.
+
+**First, control the number of connections that are actually active.**
+
+The total connection count does not tell you how much work the database can handle concurrently. Use CPU core counts, query types, and transaction throughput to find an appropriate concurrency level, and introduce connection pooling as needed.
+
+**Second, assess the benefits of huge pages.**
+
+For PostgreSQL instances with large shared memory regions and many connections, explicit huge pages can substantially reduce page table mapping overhead and help ease TLB pressure. Also watch for latency fluctuations that THP may introduce.
+
+**Third, measure database memory consumption correctly.**
+
+Avoid simply adding up the RSS of all backends. Consider shared memory mappings, PSS, private process memory, and kernel page tables together.
+
+**Fourth, configure work_mem appropriately.**
+
+`work_mem` does not cap memory usage per connection. Consider query plans, parallelism, hash operations, and actual concurrency, and watch for memory retention in long-lived connections.
+
+**Fifth, use actual tests to evaluate NUMA policies and Linux scheduling behavior.**
+
+Performance can vary with hardware architecture and operating system version. Results from a specific environment should not be generalized to all database deployments.
+
+**Sixth, keep track of improvements in newer PostgreSQL versions.**
+
+The significant optimizations to MVCC snapshot management in PostgreSQL 14 and the improvements to fast-path relation locking in PostgreSQL 18 both help alleviate scalability bottlenecks in specific high-concurrency scenarios.
+
+## Conclusion: Understanding connection costs is key to improving database concurrency
+
+When tuning PostgreSQL, raising `max_connections` simply allows the database to accept more connections. It does not guarantee that the database can handle more requests efficiently.
+
+Behind every backend connection are multiple layers of mechanisms, including operating system process management, virtual memory mapping, CPU scheduling, database memory allocation, transaction visibility, and coordination of shared resources.
+
+As workloads grow, these easily overlooked costs can become major factors in database performance.
+
+In this HOW 2026 talk, Josef Machytka examined both Linux and PostgreSQL internals to show where different resource costs arise at high connection counts. His experiments demonstrated the importance of understanding how the database works under the hood.
+
+For database developers and DBAs, the real goals are higher effective throughput, more consistent query latency, and better utilization of limited hardware resources. A higher connection count alone is no measure of success.
+
+**Effective database performance tuning requires an understanding of SQL and database parameters as well as the operating system and hardware architecture that support the database.**
+
+---
+
+**Talk information**
+
+- Conference: HOW 2026 PostgreSQL & IvorySQL Ecosystem Conference
+- Date: April 28, 2026
+- Speaker: Josef Machytka
+- Role: PostgreSQL expert and professional services consultant at credativ GmbH
+- Talk: Linux and PostgreSQL in the Multiverse of Connections: Why Are PostgreSQL Connections Expensive?
+- Chinese title: Linux 与 PostgreSQL 的连接世界：为什么 PostgreSQL 连接成本如此之高？
+
+**Technical resources from the speaker**
+
+- GitHub: <https://github.com/josmac69/conferences_slides>
+- Medium: <https://medium.com/@josef.machytka>
+- YouTube: <https://youtube.com/@JosefMachytka>
+- LinkedIn: <https://linkedin.com/in/josef-machytka>
+
+**Related technical documentation**
+
+- PostgreSQL 18 Resource Consumption: <https://www.postgresql.org/docs/18/runtime-config-resource.html>
+- PostgreSQL 18 Managing Kernel Resources: <https://www.postgresql.org/docs/18/kernel-resources.html>
+- PostgreSQL 18 Monitoring Statistics: <https://www.postgresql.org/docs/18/monitoring-stats.html>
+- PostgreSQL 18 Lock Management: <https://www.postgresql.org/docs/18/runtime-config-locks.html>
+- PostgreSQL 14 Release Notes: <https://www.postgresql.org/docs/14/release-14.html>
+- PostgreSQL fast-path lock optimization commit: <https://git.postgresql.org/pg/commitdiff/c4d5cb71d229095a39fda1121a75ee40e6069a2a>
+- Linux Page Tables: <https://docs.kernel.org/mm/page_tables.html>
+- Linux EEVDF Scheduler: <https://docs.kernel.org/scheduler/sched-eevdf.html>

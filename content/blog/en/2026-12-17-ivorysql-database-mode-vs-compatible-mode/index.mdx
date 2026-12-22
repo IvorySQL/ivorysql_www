@@ -1,0 +1,241 @@
+---
+slug: "ivorysql-database-mode-vs-compatible-mode"
+title: "IvorySQL’s database_mode and compatible_mode: What’s the Difference Between These Two Similarly Named Parameters?"
+date: "2026-12-17"
+author: "李枨"
+category: "IvorySQL"
+image: "/images/blog/covers/ivorysql-database-mode-vs-compatible-mode.webp"
+tags: ["IvorySQL 5.6", "Oracle Compatibility", "GUC", "Migration"]
+description: "Li Cheng uses pg_settings, controlled tests, and source code to distinguish cluster mode, session mode, and individual settings that govern SQL behavior in IvorySQL."
+---
+
+## Abstract
+
+IvorySQL has two mode parameters with very similar names, `ivorysql.database_mode` and `ivorysql.compatible_mode`. Nine times out of ten, people who want to turn off Oracle compatibility mode try changing the first one and get a “cannot be changed” error.
+
+I ran into that error while validating a real migration. I did four things next. I checked the metadata (the context column in `pg_settings` gave me the answer directly), ran a controlled experiment (the `ALTER SYSTEM` test ruled out my hunch that I could just change the configuration and restart), tested a matrix of SQL behaviors (comparing oracle and pg compatibility sessions case by case to see what `compatible_mode` actually affects), and started a native PG cluster (a container test with initdb -m pg confirmed that the restrictions differ by direction).
+
+A few conclusions up front. The context of `database_mode` is internal, so the configuration file, `ALTER SYSTEM`, and a runtime SET are all out. The connection port determines the initial value of `compatible_mode`. Port 5432 gives you pg and 1521 gives you oracle. `boot_val`=pg is just the compile-time default. Of the four things I tested, the clearest change was in the datetime parsing path. After switching to oracle, casting a string containing a time to DATE failed outright. Empty string semantics and identifier case folding behaved exactly the same in both session modes. Other independent GUCs govern them.
+
+At the 2026 OpenAtom Developer Conference, I stopped by the IvorySQL booth. Our club was considering a database migration at the time. Our existing database was a distributed PG-compatible solution, and I wanted to switch to a lighter open source database developed in China that was closer to native PG. I spoke at length with someone from the community. One remark made it click for me. “At your scale, you really don’t need a distributed database.”
+
+Once I actually started the migration, I got stuck on a very basic question. Can I change `ivorysql.database_mode`?
+
+## 1. The error I hit first
+
+The project used the standard PostgreSQL JDBC driver. In theory, switching databases meant changing only the connection string. During validation, all 43 Flyway migration scripts replayed successfully against an empty database in an IvorySQL 5.6 container. The application started, and the business smoke tests passed too. Everything went so smoothly that I wanted one more safeguard. I would turn off Oracle compatibility mode to get fully native PG semantics. So I ran the following statement.
+
+```sql
+SET ivorysql.database_mode = 'postgres';
+```
+
+The result was:
+
+```text
+ERROR:  parameter "ivorysql.database_mode" cannot be changed
+```
+
+My first thought was, “Is this a bug?” The parameter exists and I can SHOW it, so why can’t I SET it? I had even thought of a title for the issue.
+
+Fortunately, I didn’t rush to file it. I checked the metadata in `pg_settings` first and then looked at the documentation.
+
+## 2. The answer is already in pg_settings
+
+Every PostgreSQL GUC has a context field indicating the level at which it can be changed. Let’s check these two parameters. I’ll also fetch all parameters with the ivorysql. prefix because we’ll need them later.
+
+```sql
+SELECT name, setting, context, source
+FROM pg_settings WHERE name LIKE 'ivorysql.%' ORDER BY name;
+```
+
+Here is the actual output from IvorySQL 5.6. I used a container throughout this article.
+
+| name | setting | context | source |
+| --- | --- | --- | --- |
+| `ivorysql.compatible_mode` | pg | user | override |
+| `ivorysql.database_mode` | oracle | internal | override |
+| `ivorysql.datetime_ignore_nls_mask` | 0 | user | default |
+| `ivorysql.enable_case_switch` | on | user | default |
+| `ivorysql.enable_emptystring_to_NULL` | on | user | configuration file |
+| `ivorysql.identifier_case_switch` | interchange | user | default |
+| `ivorysql.listen_addresses` | `*` | postmaster | configuration file |
+| `ivorysql.port` | 1521 | postmaster | default |
+
+This table tells us more than the documentation.
+
+- The context of `database_mode` is internal. PG has several GUC contexts, including user, superuser, postmaster, and internal. The most restrictive is internal, determined only at initdb or compile time. The source code also marks it `GUC_DISALLOW_IN_FILE`, so you cannot put it in a configuration file. Both runtime SET and `ALTER SYSTEM` are rejected. To change the cluster type, you have to run initdb -m again.
+
+- The context of `compatible_mode` is user, so you can SET it within a session. ALTER ROLE ... SET is unavailable because the GUC definition carries `GUC_DISALLOW_IN_DB_ROLE_SETTING`.
+
+- One detail is easy to misread. When queried on 5432, `compatible_mode` is always pg, with source=override and `boot_val`=pg. At first, I thought the image was overriding it. I compared three setups (the image defaults, -m oracle, and a plain initdb -m oracle). All three gave me pg on 5432. The source explained why. `InitIvorysql()` selects the initial mode based on the connection’s local port. It sets pg for connmode='p' (5432) and oracle for connmode='o' (1521). In `backend_startup`.c, the comparison of localport with PostPortNumber or OraPortNumber determines connmode. The source=override value reflects `PGC_S_OVERRIDE`, and `boot_val`=pg is just the compile-time default. Seeing pg on 5432 is normal, and the official documentation is correct. For an Oracle-compatible session, use 1521 or run SET `compatible_mode`='oracle' in the current session.
+
+![At the cluster level, database_mode is read-only. At the session level, compatible_mode can be changed.](/images/blog/ivorysql-database-mode-vs-compatible-mode/fig-1.webp)
+
+*Figure 1. At the cluster level, `database_mode` is read-only. At the session level, `compatible_mode` can be changed.*
+
+This also explains why an “Oracle mode cluster” still gives you PG-compatible behavior on 5432. Cluster type (`database_mode`) and the connection entry point (connmode) operate at two distinct levels. Don’t confuse them.
+
+![The connection entry point determines the initial mode. Port 5432 gives you pg and 1521 gives you oracle.](/images/blog/ivorysql-database-mode-vs-compatible-mode/fig-2.webp)
+
+*Figure 2. The connection entry point determines the initial mode. Port 5432 gives you pg and 1521 gives you oracle.*
+
+This is the value of checking metadata first. The context column makes whether and where you can change a parameter a fact you can query, taking the guesswork out of it.
+
+## 3. ALTER SYSTEM doesn’t work either
+
+The first workaround that comes to mind is usually this. If I can’t change it in a session, surely I can use `ALTER SYSTEM` to write it to the configuration file and restart?
+
+```sql
+ALTER SYSTEM SET ivorysql.database_mode = 'oracle';
+```
+
+```text
+ERROR:  parameter "ivorysql.database_mode" cannot be changed
+```
+
+`ALTER SYSTEM` was rejected too. Parameters with internal context are ineligible for `ALTER SYSTEM`. I did not separately test editing `ivorysql.conf` directly and restarting. Earlier material suggests that `database_mode` can be changed in the configuration file, which is at odds with the internal context shown in `pg_settings`. What I can confirm from testing is that both runtime SET and `ALTER SYSTEM` are ruled out.
+
+![SET, ALTER SYSTEM, and the configuration file are all dead ends. Only the session-level compatible_mode can be switched.](/images/blog/ivorysql-database-mode-vs-compatible-mode/fig-3.webp)
+
+*Figure 3. SET, `ALTER SYSTEM`, and the configuration file are all dead ends. Only the session-level `compatible_mode` can be switched.*
+
+There is just one way left to change the cluster type. Reinitialize it with initdb -m. The documentation lists initdb -m pg and initdb -m oracle, with oracle as the default. I also ran a native PG cluster in a container (see Section 6) and confirmed that after a cluster initialized with -m pg starts, SHOW `ivorysql.database_mode` returns pg. The parameter is fixed from the start. That holds in both directions.
+
+Also, `ivorysql.port` (default 1521) controls the Oracle protocol listening port. The PG protocol still uses the standard 5432. An Oracle mode cluster listens on both ports (in my container, both 5432 and 1521 were listening), while a native PG cluster opens only 5432. The next section includes test results.
+
+## 4. You can switch compatible_mode. But what does it switch?
+
+The context of `compatible_mode` is user. In my test, SET succeeded within a session.
+
+```sql
+SHOW ivorysql.compatible_mode;          -- pg (observed on port 5432)
+SET ivorysql.compatible_mode = 'oracle';
+SHOW ivorysql.compatible_mode;          -- oracle
+RESET ivorysql.compatible_mode;         -- Return to the mode at connection time
+```
+
+RESET restores the initial mode of the current connection’s entry point. Port 5432 → pg, port 1521 → oracle. In the source, `InitIvorysql()` sets the initial value according to connmode when establishing the connection. RESET returns to that value, just as the documentation says.
+
+What actually changes after the switch? The official documentation describes the behavioral differences between the two modes in fairly abstract terms. I decided to test each behavior I thought might change, comparing oracle and pg compatibility sessions within the same Oracle mode cluster.
+
+| Probe | `compatible_mode` = pg | `compatible_mode` = oracle |
+| --- | --- | --- |
+| SELECT '' IS NULL | false | false (unchanged) |
+| SELECT TRIM('') IS NULL | false | false (unchanged) |
+| CAST('2026-01-15 10:30:00' AS DATE) | 2026-01-15 (time truncated) | Immediate error: datetime format picture ends before converting entire input string |
+| Table name after CREATE TABLE CasEteSt (Id int) | Lowercase casetest | Lowercase casetest (unchanged) |
+
+I drew three conclusions.
+
+1. Of the four things I tested, the most obvious change was in the datetime parsing and formatting path. Switching to oracle makes date literals follow Oracle NLS format parsing. Casting a string with a time component to DATE fails outright, whereas PG silently truncates the time. This is a real regression risk for a pure PG application. Any use of CAST(x AS DATE) or date literals behaves differently in an oracle compatibility session.
+
+2. It does not control empty string semantics. One of the best-known semantic differences between Oracle and PG is that Oracle treats an empty string as NULL. I had assumed this was one purpose of `compatible_mode`. In my tests, '' IS NULL returned false in both sessions. The next section looks at what controls this.
+
+3. It does not control identifier case folding either. Both sessions folded CasEteSt to lowercase. The setting that controls this behavior is `ivorysql.identifier_case_switch` (interchange in my test), yet another independent GUC.
+
+Thinking of `compatible_mode` as a master switch for Oracle compatibility semantics is a mistake. At a minimum, it handles the datetime path separately. My intuition about a master switch was wrong here.
+
+![Of the four probes, only the DATE cast differed. Empty strings and identifier folding are outside the scope of compatible_mode.](/images/blog/ivorysql-database-mode-vs-compatible-mode/fig-4.webp)
+
+*Figure 4. Of the four probes, only the DATE cast differed. Empty strings and identifier folding are outside the scope of `compatible_mode`.*
+
+The documentation also says that switching `compatible_mode` resets `search_path`. At first, I saw no change in either direction and thought the documentation was wrong. The source showed that `assign_compatible_mode()` does call `assign_search_path`(NULL, NULL). I saw no change because `search_path` was already at its default during testing. I’m going by the source on this one. It does reset.
+
+## 5. The family of semantic switches hidden behind the names
+
+That `pg_settings` table contains several GUCs that actually control semantics. This is where we find the answers to questions like “Is an empty string really NULL?”
+
+- `ivorysql.enable_emptystring_to_NULL` (on in my test, set in the configuration file). Its name suggests this is the switch that converts empty strings to NULL. But toggling it with SET off and SET on produced no visible change in expression evaluation ('' IS NULL) or in values read back from storage (v IS NULL after an INSERT). Taken together with the finding in Section 4 that an empty string was also not NULL in an oracle compatibility session, this switch had no observable effect in my 5.6 environment. Perhaps a prerequisite was missing, such as a particular combination of modes, or perhaps it applies only at the Oracle protocol layer. There may also be a discrepancy with the documentation. I’m recording this honestly as “test results differ from expectations.” I plan to take the reproduction steps to the community instead of inventing an explanation. Also, the 5432 session tested here was in pg compatibility mode. If this parameter takes effect only in an oracle compatibility session, it needs to be retested via 1521 or after SET `compatible_mode`='oracle'.
+
+- `ivorysql.identifier_case_switch` (interchange in my test). This sets the identifier case-folding policy. When I created CasEteSt, it was folded to lowercase regardless of `compatible_mode`. This setting is responsible for that behavior.
+
+- `ivorysql.enable_case_switch` (on) and `ivorysql.datetime_ignore_nls_mask` (0). The first appears to enable case switching overall, and the second relates to NLS date formats. I haven’t designed targeted experiments for either, so I won’t go further. In keeping with the approach in this article, I’ll test first and talk about them afterward.
+
+The takeaway from this section is about methodology. To determine what controls a particular behavior in IvorySQL, you need a full scan of `pg_settings` and controlled experiments. You can’t guess from parameter names. Mode parameters and semantic switches are two different families. Both deal with “compatibility,” but their responsibilities are separate.
+
+## 6. Native PG clusters have different restrictions in each direction
+
+To check what the documentation says about native PG clusters, I started a container initialized with initdb -m pg by setting `POSTGRES_INITDB_ARGS`="-m pg" on the image. I ran three checks.
+
+```sql
+SHOW ivorysql.database_mode;      -- pg (fixed at initdb)
+SET ivorysql.compatible_mode = 'oracle';
+```
+
+```text
+ERROR:  parameter ivorysql.compatible_mode cannot be changed in native PG mode.
+```
+
+Here is the port comparison. I used bash /dev/tcp probes, with both clusters on the same network probing each other.
+
+| Cluster | 5432 (PG protocol) | 1521 (Oracle protocol) |
+| --- | --- | --- |
+| Oracle mode cluster (default) | Open | Open |
+| Cluster initialized with initdb -m pg | Open | Closed |
+
+The table below shows how the restrictions differ by direction.
+
+| Desired action or capability | Oracle mode cluster | Native PG cluster |
+| --- | --- | --- |
+| Switch a session to pg compatibility | ✅ | ✅ (already native pg) |
+| Switch a session to oracle compatibility | ✅ | ❌ cannot be changed in native PG mode |
+| Change cluster mode | ❌ Requires a fresh initdb | ❌ Requires a fresh initdb |
+| Oracle protocol port 1521 | Open | Closed |
+
+![An Oracle mode cluster has two entry points and allows switching in both directions. A native PG cluster has one entry point, with port 1521 closed and locked.](/images/blog/ivorysql-database-mode-vs-compatible-mode/fig-5.webp)
+
+*Figure 5. An Oracle mode cluster has two entry points and allows switching in both directions. A native PG cluster has one entry point, with port 1521 closed and locked.*
+
+Think through this table when choosing a deployment. Whether to use Oracle mode is a one-time decision at initdb. It sets the upper limit on the instance’s capabilities. Within that limit, `compatible_mode` makes adjustments at the session level.
+
+I ran into two more details while testing.
+
+- The output of initdb --help says “default is oracle” for -m --dbmode. The control group without -m therefore also starts in oracle mode. That explains why `database_mode` is oracle whether or not you pass -m oracle.
+
+- When deploying multiple instances, -p 5434 changes only the PG protocol port. The Oracle protocol still binds to the default 1521, so two instances will clash. To change the Oracle port, specify -c `ivorysql.port`=1522 explicitly.
+
+![Use SHOW to check the entry point first, then decide which path to take.](/images/blog/ivorysql-database-mode-vs-compatible-mode/fig-6.webp)
+
+*Figure 6. Use SHOW to check the entry point first, then decide which path to take.*
+
+## 7. A deployment checklist for pure PG applications
+
+In the end, my application (Spring Boot 3.5, standard PG JDBC, 43 Flyway migrations, and end-to-end business smoke tests) ran on an Oracle mode cluster without a single code change. I used SHOW to confirm the default combination first and made sure nobody switched modes casually. Here’s my checklist.
+
+1. Before connecting the application, use SHOW to check both parameters and look at context in `pg_settings`. Ten seconds will save you all the detours I took in this article.
+
+2. A pure PG application connecting on 5432 gets `compatible_mode`=pg by default and needs no extra setting. Oracle applications using 1521 default to oracle. Keep the two entry points separate. My migration validation used 5432 throughout. All 43 migrations and the application smoke tests passed without a single failure.
+
+3. Document the risk of switching in the opposite direction. No session should run SET `compatible_mode`='oracle'. This changes DATE handling, as tested in Section 4. A pure PG application cannot afford that kind of semantic drift. It is worth adding a check to both code reviews and connection configuration.
+
+4. If you really need session-level settings with a connection pool, issue SET explicitly in the connection initialization SQL and RESET before returning the connection. The GUC definition of `ivorysql.compatible_mode` has `GUC_DISALLOW_IN_DB_ROLE_SETTING`, which explicitly prohibits ALTER ROLE ... SET. `GUC_DISALLOW_IN_FILE` also prevents setting it in the configuration file.
+
+5. Don’t blindly enable database-level semantic switches such as `enable_emptystring_to_NULL` based on the documentation. Run controlled tests as in Section 4 to make sure they actually work in your version.
+
+## 8. Back to that remark at the booth
+
+When the person at the community booth said, “At your scale, you really don’t need a distributed database,” the point was about choosing technology. Match capabilities to scale.
+
+My trouble with these parameters was much the same. Match the question to the right level. I tried to SET an internal cluster parameter as if it were a session parameter. I treated “mode” as a master switch for semantics, while a different family of GUCs actually governs those behaviors.
+
+Next time a parameter exists but can’t be changed, check its context in `pg_settings` first. Ten seconds can save a round of guesswork.
+
+## Test environment and reproducibility
+
+- Image ivorysql/ivorysql:5.6-bookworm (PostgreSQL 18.6 core, aarch64, pushed on 2026-09-07), initialized with Docker networking and `IVORYSQL_PASSWORD`. Tests ran on November 24 and 25, 2026.
+
+- Oracle mode cluster initialized with default parameters. Native PG cluster initialized with the same image and `POSTGRES_INITDB_ARGS`="-m pg".
+
+- All SQL and verbatim error messages in this article come from actual output in the above environment. I confirmed the `search_path` reset in the source. The discrepancy in the `enable_emptystring_to_NULL` test is still marked “pending community confirmation.”
+
+- The initial mode for port 1521 comes from the source (`InitIvorysql()` sets it to oracle for connmode='o'). I did not verify 1521 at runtime. The pg value for 5432 was measured.
+
+## References
+
+- [IvorySQL v5.6 documentation](https://docs.ivorysql.org/ivorysql-doc/v5.6/)
+
+- [IvorySQL official documentation: GUC parameter list](https://docs.ivorysql.org/cn/ivorysql-doc/v1.22/v1.22/12)
+
+- PostgreSQL documentation on GUC context levels (user / superuser / postmaster / internal)
+
+- IvorySQL source code, `IVORY_REL_5_STABLE`: `src/backend/utils/misc/ivy_guc.c` (GUC definitions and flags), `src/backend/tcop/postgres.c` (`InitIvorysql()`), `src/backend/tcop/backend_startup.c` (connmode determination)

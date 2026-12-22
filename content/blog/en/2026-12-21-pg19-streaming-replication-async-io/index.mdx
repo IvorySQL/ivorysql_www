@@ -1,0 +1,348 @@
+---
+slug: "pg19-streaming-replication-async-io"
+title: "From Streaming Replication to Asynchronous I/O: My Open Source Contributions to PostgreSQL 19"
+date: "2026-12-21"
+author: "周煦能"
+category: "PostgreSQL"
+image: "/images/blog/covers/pg19-streaming-replication-async-io.webp"
+tags: ["PostgreSQL 19", "Streaming Replication", "Async I/O", "Observability"]
+description: "Xuneng Zhou explains the design and practical uses of WAIT FOR LSN, streaming reads, pg_stat_recovery, and wait events in PostgreSQL 19."
+---
+
+**By Xuneng Zhou | Database Core Development at Highgo**
+
+> Editor’s note: During the PostgreSQL 19 development cycle, 49 contributors from Highgo received official acknowledgments, accounting for about 7.5% of all contributors acknowledged worldwide. Highgo engineer Xuneng Zhou is credited with eight improvements in the official release notes, mainly in streaming replication, storage I/O, database observability, and client tools.
+>
+> From read/write consistency in asynchronous replication to faster index maintenance and bloat diagnostics and more detailed monitoring of database recovery, what design considerations shaped these improvements, and what practical problems did they solve?
+>
+> In this article, Xuneng Zhou shares a first-hand account of his technical contributions and open source work during the PostgreSQL 19 development cycle.
+
+My main contributions during the PostgreSQL 19 development cycle centered on streaming replication, storage I/O, and observability. I’ll walk through the technical background, implementation ideas, and practical value of these contributions.
+
+## 01 WAIT FOR LSN: On-demand read-your-writes with asynchronous replication, without polling or snapshot deadlocks
+
+### Background and challenges: polling overhead and a subtle snapshot deadlock
+
+In architectures that separate reads and writes, PostgreSQL’s asynchronous streaming replication helps reduce commit latency on the primary and increase write throughput. But there is a familiar challenge with read-your-writes consistency. If an application queries a read-only standby immediately after committing a write on the primary, replication lag can cause it to read stale data or even fail to find the record it just created.
+
+Before PostgreSQL 19, the common alternatives all had limitations.
+
+- Synchronous replication (for example, `synchronous_commit` = `remote_apply`). With synchronous standbys configured, a transaction committing on the primary must wait for the corresponding standbys to replay WAL. This increases commit latency on the primary. Instability or a disconnect on a synchronous standby can also block commits that depend on synchronous replication acknowledgments.
+
+- Polling with functions or scripts (`pg_last_wal_replay_lsn()` + `pg_sleep()`). This adds overhead from repeated queries, process wakeups, and connection resource usage. It is hard to time the wakeups precisely. On a standby, holding a snapshot while waiting can also cause a snapshot deadlock, stalling replay.
+
+Why can waiting for an LSN in a SQL function or polling inside a transaction that holds a snapshot cause a snapshot deadlock?
+
+In PostgreSQL, if a session waits in a SQL function or keeps waiting in a transaction that has already acquired an MVCC snapshot, it may retain that snapshot throughout the wait.
+
+On a hot standby, the startup process may then reach a WAL record that conflicts with that snapshot. For example, VACUUM or page cleanup on the primary may need to reclaim old row versions still visible to the snapshot. The standby replay process may have to wait for the snapshot to be released.
+
+Recovery conflict handling mechanisms such as `max_standby_streaming_delay` affect this wait. The parameter limits the delay allowed when applying streamed WAL on the standby. It does not set a maximum runtime for an individual query. A setting of -1 can allow an indefinite wait for the conflict to clear.
+
+This creates a classic circular dependency.
+
+- The waiting session holds a snapshot while waiting for WAL replay to reach `target_lsn`, so it will not release the snapshot.
+
+- Because of the recovery conflict, the standby startup process needs the session to release its snapshot before it can resume WAL replay. It cannot advance to `target_lsn`.
+
+The waiting session cannot proceed, and WAL replay on the entire standby may stall until recovery conflict handling cancels the query, the wait times out, or something else resolves the conflict.
+
+![A session waiting for replay blocks WAL replay](/images/blog/pg19-streaming-replication-async-io/fig-1-en.svg)
+
+### Why a top-level SQL command was necessary and how we extended it
+
+To avoid recovery conflicts caused by a snapshot held by the waiting session itself, PostgreSQL 19 implements `WAIT FOR LSN` as a top-level SQL utility statement instead of an ordinary SQL function.
+
+**Breaking the cycle by waiting without a snapshot**
+
+As a top-level command, `WAIT FOR LSN` neither acquires nor holds an MVCC snapshot while waiting. It cannot run if the current transaction already holds a snapshot.
+
+For example, at REPEATABLE READ or SERIALIZABLE isolation, the command can run before the transaction takes a snapshot but cannot run afterward. It also cannot be called from a function, a stored procedure, or a DO block.
+
+On a standby, if the current session already holds heavyweight locks and the target LSN has yet to be reached, the server also refuses to wait. This prevents a circular dependency between locks and WAL replay. If the target LSN has already been reached, the command can return immediately.
+
+I therefore recommend running `WAIT FOR LSN` outside a transaction block or as the first statement in a transaction, completing the wait before acquiring a snapshot or locks.
+
+This design avoids replay stalls caused by the waiting session’s own snapshot or relevant locks.
+
+**Extending MODE to multiple stages**
+
+Building on the original `standby_replay` mode, I extended the wait modes to cover different stages of the WAL lifecycle.
+
+| Wait mode | What it does |
+| --- | --- |
+| `standby_replay` (default) | Waits for the standby to replay WAL through the target LSN. This provides read-your-writes consistency when the target LSN covers the relevant transaction’s commit record, the subsequent query uses a fresh snapshot, and the other prerequisites are met. |
+| `standby_write` | Waits for the standby’s WAL write position to reach the target. Useful when you need confirmation that WAL has been written without requiring immediate durability or replay. |
+| `standby_flush` | Waits for the standby’s WAL flush position to reach the target. Useful when you need confirmation that the relevant WAL is durable on the standby but do not need to read the data immediately. |
+| `primary_flush` | Waits on the primary for local WAL to be flushed to disk. |
+
+If you only need to confirm that WAL is durable on the standby and do not need to read the data immediately, `standby_flush` usually avoids waiting for the corresponding WAL to be replayed. This reduces the impact of replay lag on the wait.
+
+### Implementation details
+
+To support many concurrent sessions waiting for different LSNs while minimizing the impact on the high-throughput WAL replay path, the implementation uses three mechanisms together: shared-memory pairing heaps, a lock-free fast path, and targeted wakeups via latches.
+
+**(1) A separate pairing heap for each mode**
+
+The server maintains a shared-memory pairing heap for each of the four wait modes. Each waiting node stores the target LSN and process number (ProcNumber). Reading the root of the heap gives the smallest target LSN for that mode in O(1) time.
+
+**(2) Lock-free cache mark**
+
+Atomic variables in shared memory cache the smallest LSN that any session is waiting for in each mode.
+
+When the startup process replays WAL or another relevant process advances the WAL write or flush position, it first performs a lock-free atomic comparison. While the current LSN is below the smallest target, it can skip the subsequent locking operations. This reduces the extra cost of the wait mechanism on the main WAL processing path.
+
+**(3) Targeted wakeups using latches**
+
+After registering its target, the waiting session sleeps via WaitLatch instead of polling continuously. You can observe its state in `pg_stat_activity` through wait events such as WaitForWalReplay, WaitForWalWrite, and WaitForWalFlush.
+
+When the threshold is reached, the waking process removes qualifying nodes from the top of the heap in batches under WaitLSNLock, records their process numbers, and updates the minimum target. After releasing the lock for each batch, it calls SetLatch for each process in turn. A session checks progress again when it wakes up, registering again and continuing to wait if necessary.
+
+One detail on standbys is easy to overlook. Both `standby_write` and `standby_flush` use the replay position as a lower bound. Even if the WAL came from an archive, once it has been replayed through the target position, there is no need to wait for the receiver to receive it again. See the [PostgreSQL 19.0 source code](https://github.com/postgres/postgres/blob/REL_19_0/src/backend/access/transam/xlogwait.c).
+
+![How WAIT FOR LSN waits and wakes sessions](/images/blog/pg19-streaming-replication-async-io/fig-2-en.svg)
+
+### Code example and practical value
+
+First, write to the primary and commit the transaction.
+
+```sql
+BEGIN;
+INSERT INTO orders (user_id, item, status)
+VALUES (1001, 'keyboard', 'paid');
+COMMIT;
+-- Obtain the target LSN after the transaction commits successfully
+SELECT pg_current_wal_insert_lsn();
+```
+
+Suppose the returned LSN is 0/1A2B3C4. The application or connection pool records that position.
+
+Then, on the read-only standby, use a top-level statement to wait for WAL replay to reach the target position.
+
+```sql
+WAIT FOR LSN '0/1A2B3C4'
+WITH (
+    MODE 'standby_replay',
+    TIMEOUT '500ms',
+    NO_THROW
+);
+```
+
+If the result is success and the primary and standby are on the expected replication timeline, a query using a fresh snapshot can read the newly committed data.
+
+```sql
+SELECT * FROM orders WHERE user_id = 1001;
+```
+
+If the result is timeout or not in recovery, the application should retry, fall back to querying the primary, or reevaluate the target LSN as appropriate. It should not assume that replay has completed on the standby.
+
+This lets the application choose which reads need to wait for replication to catch up, sparing all other write transactions the cost of waiting for standby replay.
+
+It provides a more flexible option for on-demand read-your-writes consistency with asynchronous replication.
+
+References
+
+[PostgreSQL 19 documentation: WAIT](https://www.postgresql.org/docs/19/sql-wait.html)
+
+[Commit: Add the MODE option to the `WAIT FOR LSN` command](https://git.postgresql.org/pg/commitdiff/49a181b5d634340fcfb7c762c387c03f6405367e)
+
+[Commit: Prevent `WAIT FOR LSN` from deadlocking recovery on held locks](https://git.postgresql.org/pg/commitdiff/f7c0929170a370f8229e66f54ea7396441efaaf1)
+
+Related commits: [LSN wait mechanism](https://postgr.es/c/3b4e53a075ea5671b075f8fd873241179f8e64af) · [WAIT command](https://postgr.es/c/447aae13b0305780e87cac7b0dd669db6fab3d9d) · [Wake `primary_flush` waiters after an implicit flush](https://postgr.es/c/854be98cc4aad48a960197e4d70b1da9063a906e)
+
+## 02 Extending streaming I/O: Bringing streaming reads to index maintenance and bloat diagnostics
+
+### Background and challenges
+
+PostgreSQL 17 introduced the unified `read_stream` infrastructure for streaming reads. PostgreSQL 18 added an asynchronous I/O framework (AIO, `io_method` = worker / `io_uring`).
+
+Having this infrastructure in place does not mean that every part of the database engine automatically benefits. Much of the older code for index maintenance and operations extensions still relies on traditional synchronous, page-at-a-time `ReadBuffer()` / `ReadBufferExtended()` loops.
+
+When a table or index exceeds `shared_buffers`, or when storage latency is high, as with some cloud disks, the pattern of “read one page → block until I/O returns → process it → read the next page” can cause frequent I/O stalls. It leaves much of the available storage concurrency and AIO throughput unused.
+
+During the PostgreSQL 19 development cycle, I therefore led the “Streamify more code paths” work on pgsql-hackers, systematically bringing the streaming read API to more frequently used maintenance and diagnostic paths.
+
+### Core changes and implementation
+
+In PostgreSQL 19, I converted the following representative paths to streaming reads.
+
+**(1) Bulk deletion in hash indexes**
+
+I reworked hash index bulk deletion (hashbulkdelete) so that while VACUUM cleans dead tuples from a hash index, it can prefetch the pages it will need next as it processes the current bucket.
+
+Related commit: bfa3c4f106
+
+**(2) GIN index cleanup**
+
+GIN indexes are commonly used for JSONB, arrays, and full-text search. A single row often corresponds to many index entries, so the index can grow quite large.
+
+Integrating streaming reads into cleanup and aligning the process with the Buffer Access Strategy helps ease the cleanup bottleneck when very large indexes exceed available memory.
+
+Related commit: 6c228755a
+
+**(3) Bloom index cleanup and bulk deletion**
+
+I replaced the synchronous read loops in `blbulkdelete()` and `blvacuumcleanup()` in `contrib/bloom` with streaming read equivalents.
+
+Related commit: d841ca2d14
+
+**(4) The pgstattuple extension, including pgstatindex and other functions**
+
+The changes cover `pgstatindex()` for B-tree indexes, `pgstathashindex()` for hash indexes, and `pgstattuple_approx()` for estimating table bloat. The last function still uses the visibility map to skip pages visible to all transactions.
+
+The key change was to separate computation from synchronous reading. A callback supplies a sequence of block numbers, and `read_stream` automatically looks ahead, prefetches pages, and combines I/O operations.
+
+```c
+/* Before: traditional synchronous, blocking reads, one page at a time */
+for (BlockNumber blkno = start; blkno < nblocks; blkno++)
+{
+    Buffer buf = ReadBufferExtended(rel, MAIN_FORKNUM, blkno,
+                                    RBM_NORMAL, strategy);
+    /* Process the page ... */
+    ReleaseBuffer(buf);
+}
+```
+
+```c
+/* After: streaming prefetch with read_stream (outline of the core logic) */
+BlockRangeReadStreamPrivate range = {start, nblocks};
+Buffer buf;
+ReadStream *stream = read_stream_begin_relation(
+    READ_STREAM_MAINTENANCE | READ_STREAM_FULL |
+    READ_STREAM_USE_BATCHING,
+    strategy, rel, MAIN_FORKNUM,
+    block_range_read_stream_cb, &range, 0);
+while ((buf = read_stream_next_buffer(stream, NULL)) != InvalidBuffer)
+{
+    /* While we process this page, the underlying layer can prefetch subsequent pages */
+    ReleaseBuffer(buf);
+}
+read_stream_end(stream);
+```
+
+This example uses the combination of flags from the PostgreSQL 19 [GIN cleanup path](https://github.com/postgres/postgres/blob/REL_19_0/src/backend/access/gin/ginvacuum.c). The callback supplies block numbers in order from start up to, but excluding, nblocks. The three flags specify the maintenance I/O concurrency settings, a full scan, and batched I/O submission, respectively. The example omits page locking and processing. Other scan paths should select the appropriate [flags](https://github.com/postgres/postgres/blob/REL_19_0/src/include/storage/read_stream.h) for their needs.
+
+### Performance comparisons and practical value
+
+The performance gains from streaming prefetch and asynchronous I/O depend heavily on factors such as the cache hit rate and storage latency.
+
+With all data in memory, a warm cache, or very low-latency local NVMe storage, the difference from synchronous reads may be small. With a cold cache, very large indexes, cloud disks, or high-latency hard disk drives (HDDs), streaming reads can bring more noticeable gains.
+
+| Modified module | Test scenario | Performance improvement |
+| --- | --- | --- |
+| Bloom index VACUUM / bulk deletion (d841ca2d14) | Simulated storage latency with `dm_delay` and set `debug_io_direct`=data | Runtime fell by about 30%, with substantially fewer I/O operations |
+| GIN index VACUUM cleanup (6c228755a) | With 16 GiB of `shared_buffers`, compared the GIN index cleanup phase in PostgreSQL 19 and 18.6 | Based on the median elapsed time of three runs, speedups were 1.27× at 21.30 GiB and 2.20× at 26.62 GiB |
+| pgstattuple extension | `pgstattuple_small` (20,000 rows), simulated disk latency, tested `io_uring` and worker separately | Runtime fell from about 60 seconds to about 11 seconds, a reduction of about 82% and a speedup of roughly 5.45× |
+
+![PostgreSQL streaming read benchmarks](/images/blog/pg19-streaming-replication-async-io/fig-3-en.svg)
+
+These figures come from specific test environments. Actual gains vary with hardware, cache hit rate, data volume, I/O configuration, workload, and other factors.
+
+Maintenance (VACUUM) and bloat checks (pgstattuple) are often among the more time-consuming tasks on production databases during off-peak hours.
+
+With these core paths using `read_stream`, users upgrading to PostgreSQL 19 can benefit from streaming prefetch and asynchronous I/O for maintenance under suitable configurations and workloads without changing application SQL.
+
+Related commits: [Hash bulk deletion](https://postgr.es/c/bfa3c4f106b1fb858ead1c8f05332f09d34f664a) · [GIN cleanup](https://postgr.es/c/6c228755add8f0714677440d53a160f9ed332902) · [Bloom bitmap scan](https://postgr.es/c/4c910f3bbe92aa4e84ff15fa27b4de2da0d7ae50) · [Bloom cleanup](https://postgr.es/c/d841ca2d149666b823525e7f5258efd9ef9d7fb1) · [pgstatindex and pgstathashindex](https://postgr.es/c/213f0079b3415ad8f5f0a62d119ed1f0a448ad8f) · [`pgstattuple_approx`](https://postgr.es/c/ae58189a4d523f0156ebe30f4534180555669e88)
+
+Test sources: [Bloom commit message](https://postgr.es/c/d841ca2d149666b823525e7f5258efd9ef9d7fb1) · [Cross-version GIN tests and comparison chart (Rich Yen)](https://techcommunity.microsoft.com/blog/adforpostgresql/postgresql-19-gin-vacuum-when-the-index-outgrows-the-cache/4575283) · [Raw pgstattuple data (Michael Paquier)](https://www.postgresql.org/message-id/abUw12rWiI-ajy5v%40paquier.xyz)
+
+The 5.45× figure for pgstattuple in the table is an estimate based on roughly 60 and 11 seconds. The raw timings for `io_uring` went from 60.84 seconds to 10.95 seconds (5.56×), and worker went from 60.58 seconds to 11.47 seconds (5.28×). The GIN figures reflect the overall difference between the two versions. They cannot isolate the contribution of this one patch.
+
+## 03 pg_stat_recovery: An “atomic snapshot” of recovery and standby status
+
+### Background and challenges
+
+Before PostgreSQL 19, monitoring standby health, implementing high-availability failover, or investigating progress during crash recovery or PITR usually meant combining several independent monitoring functions in a single SQL statement.
+
+```sql
+-- A common approach before PostgreSQL 19:
+-- Separate calls may report states from different points in time
+SELECT pg_is_in_recovery(),
+       pg_last_wal_replay_lsn(),
+       pg_last_xact_replay_timestamp(),
+       pg_get_wal_replay_pause_state();
+```
+
+The problem is that each function reads recovery state independently. On a standby replaying WAL at high speed, WAL may have advanced some distance between two calls. The collected LSN, timestamp of the last replayed transaction, and pause state may therefore correspond to slightly different moments.
+
+Low-level details such as whether promotion had been triggered (`promote_triggered`) and the start time of the current chunk of received WAL also lacked a common SQL interface.
+
+### Implementation and usage
+
+In PostgreSQL 19, I collaborated with Shinya Kato, Michael Paquier, and other community members to introduce the `pg_stat_recovery` system view and its underlying function `pg_stat_get_recovery()` (commit 01d485b1).
+
+A unified collection mechanism retrieves key state from the recovery control structure and exposes it as at most one row.
+
+The view returns an empty result set when the server is outside recovery or the querying user lacks the corresponding privileges of the `pg_read_all_stats` role.
+
+The view covers nine core fields.
+
+| Category | Fields |
+| --- | --- |
+| Promotion and pause status | `promote_triggered`, `pause_state` |
+| WAL replay progress and timelines | `last_replayed_read_lsn`, `last_replayed_end_lsn`, `last_replayed_tli`, `replay_end_lsn`, `replay_end_tli` |
+| Time tracking | `recovery_last_xact_time`, `current_chunk_start_time` |
+
+Operations staff and monitoring collectors can now retrieve a consistent set of recovery status information with one query.
+
+```sql
+SELECT * FROM pg_stat_recovery;
+```
+
+In psql, you can also use `\gx` to view the results in expanded format.
+
+```sql
+SELECT * FROM pg_stat_recovery \gx
+```
+
+This helps avoid inconsistent recovery status readings from separate monitoring function calls. It gives high-availability components such as Patroni more reliable, consistent underlying data for leader election, replication lag monitoring, and recovery troubleshooting.
+
+References
+
+[PostgreSQL 19 documentation: `pg_stat_recovery`](https://www.postgresql.org/docs/19/monitoring-stats.html#MONITORING-PG-STAT-RECOVERY)
+
+The “atomic snapshot” here refers only to these nine fields. While holding a single spinlock, `XLogRecoveryCtl->info_lck`, `pg_stat_get_recovery()` copies all nine values at once, releases the lock, and then constructs the result row. Recovery status and permission checks happen before the lock is acquired. Data from other views or later queries may already reflect a different point in time.
+
+References: [Introducing `pg_stat_recovery`](https://postgr.es/c/01d485b142e4c89aef79da9fd60f203c1bd4458b) · [Correcting the order of the time fields](https://postgr.es/c/2d4ead6f4bd0e30df15dc0ae654c9ce573f41bed) · [Community discussion](https://www.postgresql.org/message-id/CABPTF7W%2BNody-%2BP9y4PNk37-QWuLpfUrEonHuEhrX%2BVx9Kq%2BKw%40mail.gmail.com)
+
+## 04 Other contributions to PostgreSQL 19
+
+In addition to these three main areas, I helped advance several improvements in observability, client tools, and core stability during the PostgreSQL 19 development cycle.
+
+### Adding wait events for commit_delay and WAL progress
+
+The new events include CommitDelay, a Timeout event (“Waiting for commit delay before WAL flush”), and WaitForWalWrite and WaitForWalFlush for WAL write and flush waits.
+
+Previously, when tuning group commit parameters such as `commit_delay` and `commit_siblings`, we lacked metrics that directly reflected these waits.
+
+You can now observe the relevant events in `pg_stat_activity` and distinguish deliberate waits to batch commits from other waits related to WAL processing. This gives us finer-grained information for performance analysis and parameter tuning.
+
+When fsync is enabled, `commit_delay` is greater than zero, and the number of other active transactions reaches the `commit_siblings` threshold, the process responsible for flushing sleeps briefly to give other transactions a chance to commit together. CommitDelay covers only that sleep. The two IPC events I added are for `WAIT FOR LSN`. WaitForWalWrite waits for the standby to write through the target position. WaitForWalFlush waits for the primary or standby to flush through the target position. The events tell us what the session is waiting for. They cannot directly measure disk I/O time or lock contention.
+
+Related commits: [CommitDelay (Rafia Sabih)](https://postgr.es/c/3cb5808bd11c5a7ef697922335f7642f643a4e7f) · [WAL write and flush waits (Xuneng Zhou)](https://postgr.es/c/7a39f43d885b44a78f366aa50535944c4e38bdbb)
+
+### A new connecting state for pg_stat_wal_receiver.status
+
+Previously, the WAL receiver would show streaming as soon as it started, even if it had yet to connect to the upstream server. I added a connecting state. On initial startup or when requesting streaming replication again, the status changes to streaming only after the upstream accepts the replication request and enters `COPY_BOTH` mode. When troubleshooting replication over high-latency links, you can now tell whether a connection is still being established or the receiver is ready to receive WAL. [Related commit](https://postgr.es/c/a36164e7465fd1e10e94569e9c1c07656e38a9de)
+
+### Improving command completion in psql
+
+I added Tab completion for `WAIT FOR LSN` in psql. After entering the target LSN manually, press Tab to complete WITH. Inside the parentheses, psql can suggest MODE, TIMEOUT, and `NO_THROW`. After MODE, it can also list all four possible values, making it easier to switch wait modes on primaries and standbys with fewer typos. [Command completion](https://postgr.es/c/a1f7f91be2c24c0a9e8d5b9e75bc43437d5476c2) · [MODE completion](https://postgr.es/c/76948337f724fe92c937d3ccefe2cd08a45f4734)
+
+### Edge cases and community review
+
+I helped investigate and fix a potential shared-memory race during concurrent removal of obsolete replication slots. I also worked on several edge-case fixes and patch reviews for `WAIT FOR LSN` and `read_stream`.
+
+Although some of this work does not appear as a standalone feature, it is equally important to the stability and reliability of PostgreSQL’s core.
+
+Representative commits: [Avoid accessing a reused slot after dropping an obsolete synchronization slot](https://postgr.es/c/bdae2c20e88d80c63bd8de2c57aebd9cea590bc7) · [Re-register waiters after wakeup](https://postgr.es/c/0ec36f4ba325062882eb7a36b8f815e85ff8c123) · [Fix split I/O in `read_stream` (reviewed)](https://postgr.es/c/b421223172a28db2e724d5e35304097fe68a1e38)
+
+## Closing thoughts
+
+Looking back at my PostgreSQL 19 contributions, I used `WAIT FOR LSN` to reduce application polling and avoid snapshot deadlocks, `read_stream` to unlock I/O performance in index maintenance and statistics extensions, and `pg_stat_recovery` and more granular wait events to close gaps in observability. Each improvement began with observations of real production operations and concurrent workloads.
+
+**The PostgreSQL community’s rigorous engineering culture and open review process allowed us to refine these ideas repeatedly, from problems encountered in the field to changes in the core release.**
+
+During the PostgreSQL 20 development cycle, I will continue to focus on extending the asynchronous I/O ecosystem and developing high-availability replication mechanisms.
+
+I encourage everyone to upgrade and try PostgreSQL 19. I also look forward to discussing these improvements in greater depth in the upcoming livestream, including some of the pitfalls I encountered along the way.

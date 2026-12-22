@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" font-family="Arial, Helvetica, sans-serif">
+  <title>PostgreSQL streaming read benchmarks</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path fill="#f6b23c" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+  </defs>
+  <rect width="100%" height="100%" fill="#000"/>
+  <text x="46" y="60" fill="#f7f9fc" font-size="39" font-weight="700" text-anchor="start">PostgreSQL streaming read benchmarks</text>
+  <rect x="38" y="98" width="1204" height="596" rx="0" stroke="none" stroke-width="1.6" fill="#0e1116"/>
+  <text x="640" y="139" fill="#f7f9fc" font-size="23" font-weight="700" text-anchor="middle">Relative execution time by scenario (baseline 100%, lower is better)</text>
+  <rect x="133" y="170" width="1060" height="355" rx="0" stroke="#728090" stroke-width="1.6" fill="#000"/>
+  <path d="M133 525 H1193" stroke="#728090" fill="none" stroke-width="1"/>
+  <text x="118" y="531" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="end">0</text>
+  <path d="M133 465 H1193" stroke="#728090" fill="none" stroke-width="1"/>
+  <text x="118" y="471" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="end">20</text>
+  <path d="M133 405 H1193" stroke="#728090" fill="none" stroke-width="1"/>
+  <text x="118" y="411" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="end">40</text>
+  <path d="M133 345 H1193" stroke="#728090" fill="none" stroke-width="1"/>
+  <text x="118" y="351" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="end">60</text>
+  <path d="M133 285 H1193" stroke="#728090" fill="none" stroke-width="1"/>
+  <text x="118" y="291" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="end">80</text>
+  <path d="M133 225 H1193" stroke="#728090" fill="none" stroke-width="1"/>
+  <text x="118" y="231" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="end">100</text>
+<g transform="translate(78 350) rotate(-90)">
+  <text x="0" y="0" fill="#c7ccd5" font-size="18" font-weight="400" text-anchor="middle">Relative execution time (%)</text>
+</g>
+  <rect x="191" y="225" width="74" height="300" rx="0" stroke="none" stroke-width="1.6" fill="#5e80a9"/>
+  <text x="228" y="215" fill="#f7f9fc" font-size="18" font-weight="400" text-anchor="middle">100%</text>
+  <rect x="265" y="315" width="74" height="210" rx="0" stroke="none" stroke-width="1.6" fill="#599f76"/>
+  <text x="302" y="305" fill="#f7f9fc" font-size="18" font-weight="400" text-anchor="middle">≈70%</text>
+  <text x="265" y="554" fill="#f7f9fc" font-size="19" font-weight="400" text-anchor="middle">Bloom index VACUUM</text>
+  <text x="265" y="588" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="middle">~30% less time</text>
+  <rect x="456" y="225" width="74" height="300" rx="0" stroke="none" stroke-width="1.6" fill="#5e80a9"/>
+  <text x="493" y="215" fill="#f7f9fc" font-size="18" font-weight="400" text-anchor="middle">100%</text>
+  <rect x="530" y="288.9" width="74" height="236.1" rx="0" stroke="none" stroke-width="1.6" fill="#599f76"/>
+  <text x="567" y="278.9" fill="#f7f9fc" font-size="18" font-weight="400" text-anchor="middle">78.7%</text>
+  <text x="530" y="554" fill="#f7f9fc" font-size="19" font-weight="400" text-anchor="middle">GIN index (21.30 GiB)</text>
+  <text x="530" y="588" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="middle">1.27× speedup</text>
+  <rect x="721" y="225" width="74" height="300" rx="0" stroke="none" stroke-width="1.6" fill="#5e80a9"/>
+  <text x="758" y="215" fill="#f7f9fc" font-size="18" font-weight="400" text-anchor="middle">100%</text>
+  <rect x="795" y="388.5" width="74" height="136.5" rx="0" stroke="none" stroke-width="1.6" fill="#599f76"/>
+  <text x="832" y="378.5" fill="#f7f9fc" font-size="18" font-weight="400" text-anchor="middle">45.5%</text>
+  <text x="795" y="554" fill="#f7f9fc" font-size="19" font-weight="400" text-anchor="middle">GIN index (26.62 GiB)</text>
+  <text x="795" y="588" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="middle">2.20× speedup</text>
+  <rect x="986" y="225" width="74" height="300" rx="0" stroke="none" stroke-width="1.6" fill="#5e80a9"/>
+  <text x="1023" y="215" fill="#f7f9fc" font-size="18" font-weight="400" text-anchor="middle">100%</text>
+  <rect x="1060" y="470.1" width="74" height="54.9" rx="0" stroke="none" stroke-width="1.6" fill="#599f76"/>
+  <text x="1097" y="460.1" fill="#f7f9fc" font-size="18" font-weight="400" text-anchor="middle">≈18.3%</text>
+  <text x="1060" y="554" fill="#f7f9fc" font-size="19" font-weight="400" text-anchor="middle">pgstattuple (20,000 rows)</text>
+  <text x="1060" y="588" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="middle">~60 s to 11 s (~5.45×)</text>
+  <rect x="405" y="618" width="30" height="14" rx="0" stroke="none" stroke-width="1.6" fill="#5e80a9"/>
+  <text x="449" y="631" fill="#f7f9fc" font-size="18" font-weight="400" text-anchor="start">Baseline</text>
+  <rect x="619" y="618" width="30" height="14" rx="0" stroke="none" stroke-width="1.6" fill="#599f76"/>
+  <text x="663" y="631" fill="#f7f9fc" font-size="18" font-weight="400" text-anchor="start">Streaming reads enabled</text>
+  <text x="640" y="674" fill="#c7ccd5" font-size="17" font-weight="400" text-anchor="middle">Bloom and pgstattuple used local disks with simulated latency. GIN tests ran on Azure Storage.</text>
+</svg>
