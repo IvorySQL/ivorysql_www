@@ -33,7 +33,7 @@
       "applicationScenarios": "Application Scenarios",
       "oracleCompat": {
         "title": "Oracle Compatibility",
-        "description": "Deep Oracle syntax and feature compatibility, seamless migration"
+        "description": "Built-in Oracle compatibility features reduce migration rework"
       },
       "ecosystem": {
         "title": "Ecosystem",
@@ -62,7 +62,7 @@
         },
         "dbMigration": {
           "title": "Database Migration",
-          "description": "Oracle to IvorySQL seamless migration"
+          "description": "Explore how to migrate from Oracle to IvorySQL"
         }
       }
     },
@@ -242,11 +242,11 @@
     },
     "oracleCompat": {
       "title": "Oracle Compatible",
-      "description": "Migrate your Oracle DB to IvorySQL with built-in compatibility and seamless transition."
+      "description": "Supports Oracle-style data types, built-in functions, and selected SQL syntax to help reduce rewrites during migration."
     },
     "customization": {
       "title": "Customization",
-      "description": "Just download the code and make it as you like. Full source access for any need."
+      "description": "Access the full source code and customize it under the Apache 2.0 license."
     },
     "openatom": {
       "title": "Backed by OpenAtom Foundation",
@@ -258,7 +258,7 @@
     }
   },
   "OpenSourceBanner": {
-    "title": "100% Free & Open Source",
+    "title": "Free & Open Source",
     "license": "Apache 2.0 License",
     "description": "IvorySQL is released under the permissive Apache 2.0 License — use it freely for personal, startup, or enterprise workloads.",
     "descriptionHighlight": "No cost. No paywall. No feature gating.",
@@ -299,7 +299,7 @@
     },
     "dbMigration": {
       "title": "Database Migration",
-      "description": "Direct migration from Oracle Database to IvorySQL, leveraging built-in Oracle compatibility to minimize refactoring effort."
+      "description": "Built-in compatibility features can reduce SQL and stored procedure rewrites when migrating from Oracle to IvorySQL."
     }
   },
   "Community": {
@@ -365,7 +365,7 @@
     "challenges": {
       "licensing": {
         "pain": "Commercial database licensing costs keep climbing",
-        "solution": "Apache 2.0 licensed with no per-core fees, no enterprise tiers, and no hidden costs. Run production workloads at any scale — completely free."
+        "solution": "The open-source edition of IvorySQL is licensed under Apache 2.0, with no per-core licensing fees or hidden costs. You can run production workloads for free."
       },
       "migration": {
         "pain": "Oracle migration is risky, expensive, and slow",
@@ -385,12 +385,12 @@
   },
   "Capabilities": {
     "heading": "The Complete Enterprise Database",
-    "description": "PostgreSQL reliability, Oracle compatibility, a rich ecosystem, and cloud-native deployment — everything your enterprise needs, in one database.",
+    "description": "Built on PostgreSQL, IvorySQL offers Oracle compatibility features and supports a wide range of extensions and tools, as well as cloud-native deployment.",
     "viewDocumentation": "View Documentation",
     "pillars": {
       "pg-kernel": {
         "label": "PG Kernel",
-        "tagline": "In lockstep with every PostgreSQL release",
+        "tagline": "Tracking upstream PostgreSQL development",
         "description": "IvorySQL 6.0 runs on PostgreSQL 19.0. REPACK (CONCURRENTLY) reorganizes tables and reclaims disk space while reads and writes continue, and logical replication now supports sequence values.",
         "points": [
           "Full SQL compliance & ACID transactions",
@@ -596,7 +596,7 @@
         "desc": "Distributed PostgreSQL extension that horizontally scales your database across multiple nodes."
       },
       "vip-manager": {
-        "desc": "Manages virtual IP addresses for PostgreSQL HA clusters, ensuring seamless failover."
+        "desc": "Manages virtual IP addresses for PostgreSQL high-availability clusters, moving the client endpoint during failover."
       },
       "MyBatis": {
         "desc": "Java SQL mapping framework that eliminates boilerplate JDBC code with flexible SQL control."
@@ -743,7 +743,7 @@
         "desc": "Define and run multi-container applications; official IvorySQL Docker images available."
       },
       "Podman": {
-        "desc": "Daemonless, rootless container engine fully compatible with Docker images and compose files."
+        "desc": "Runs OCI and Docker container images in daemonless, rootless mode and supports deployment with Compose tools."
       },
       "Docker Swarm": {
         "desc": "Native Docker clustering for deploying IvorySQL in a replicated, highly available setup."
@@ -926,10 +926,10 @@
   },
   "ReleasesPage": {
     "metaTitle": "Releases",
-    "metaDescription": "Production-ready IvorySQL releases. Browse current stable versions and full release history, all backed by the latest PostgreSQL.",
+    "metaDescription": "Browse the current stable IvorySQL release, previous releases, and the PostgreSQL version each is based on.",
     "ogTitle": "IvorySQL Releases",
     "heading": "Releases",
-    "subheading": "Production-ready open-source releases, always backed by the latest PostgreSQL."
+    "subheading": "Browse the current stable release, previous releases, and the PostgreSQL version each is based on."
   },
   "ReleasesUI": {
     "tabCurrent": "Current Versions",
