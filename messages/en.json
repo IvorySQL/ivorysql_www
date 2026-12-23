@@ -190,6 +190,13 @@
       "contributors": "Contributors",
       "roadmap": "Roadmap"
     },
+    "trademark": {
+      "title": "®Trademark & Disclaimer",
+      "oracle": "Oracle® is a registered trademark of Oracle Corporation and/or its affiliates.",
+      "postgresql": "PostgreSQL® is a registered trademark of the PostgreSQL Community Association of Canada.",
+      "independence": "IvorySQL is an independent open-source database project and is not affiliated with, sponsored by, endorsed by, or certified by Oracle Corporation or the PostgreSQL Community. Any references to Oracle and PostgreSQL in this project are solely for the purpose of describing compatibility features and migration capabilities of IvorySQL.",
+      "otherMarks": "All other trademarks, service marks, and names referenced in this project are the property of their respective owners."
+    },
     "copyright": "Copyright © {year} IvorySQL"
   },
   "Common": {
@@ -201,8 +208,8 @@
     "visit": "Visit"
   },
   "Hero": {
-    "tagline": "Open Source Oracle compatible PostgreSQL",
-    "description": "A creative and powerful database based on PostgreSQL with Oracle compatibility, built for reliability and performance."
+    "tagline": "Open Source Oracle® compatible PostgreSQL",
+    "description": "A creative and powerful database based on PostgreSQL® with Oracle compatibility, built for reliability and performance."
   },
   "Quickstart": {
     "heading": "Get Started in Minutes",

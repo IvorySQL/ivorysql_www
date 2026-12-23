@@ -190,6 +190,13 @@
       "contributors": "贡献者",
       "roadmap": "路线图"
     },
+    "trademark": {
+      "title": "®商标声明",
+      "oracle": "Oracle® 是 Oracle 公司及其关联公司的注册商标。",
+      "postgresql": "PostgreSQL® 是 PostgreSQL Community Association of Canada 的注册商标。",
+      "independence": "IvorySQL 是一个独立的开源数据库项目，与 Oracle 公司及 PostgreSQL 社区不存在隶属、赞助、背书或认证关系。本项目中涉及 Oracle 和 PostgreSQL 的相关描述，仅用于说明 IvorySQL 的兼容性特性及迁移能力。",
+      "otherMarks": "本项目中引用的其他所有商标、服务标记和名称均归其各自所有者所有。"
+    },
     "copyright": "版权所有 © {year} IvorySQL"
   },
   "Common": {
@@ -201,8 +208,8 @@
     "visit": "访问"
   },
   "Hero": {
-    "tagline": "开源、兼容 Oracle 的 PostgreSQL",
-    "description": "一款富有创造力且强大的数据库，基于 PostgreSQL 打造 Oracle 兼容能力，兼顾可靠性与性能。"
+    "tagline": "开源、兼容 Oracle® 的 PostgreSQL",
+    "description": "一款富有创造力且强大的数据库，基于 PostgreSQL® 打造 Oracle 兼容能力，兼顾可靠性与性能。"
   },
   "Quickstart": {
     "heading": "几分钟即可开始",

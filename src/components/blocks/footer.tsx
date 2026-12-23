@@ -158,9 +158,19 @@ export function Footer() {
         </div>
       </div>
 
-      {/* Copyright */}
-      <div className="text-muted-foreground container border-t pt-8 text-center text-sm">
-        {t("copyright", { year: new Date().getFullYear() })}
+      <div className="container space-y-8 border-t pt-8">
+        <section className="text-muted-foreground space-y-3 text-sm leading-relaxed">
+          <h2 className="text-foreground font-semibold">
+            {t("trademark.title")}
+          </h2>
+          <p>{t("trademark.oracle")}</p>
+          <p>{t("trademark.postgresql")}</p>
+          <p>{t("trademark.independence")}</p>
+          <p>{t("trademark.otherMarks")}</p>
+        </section>
+        <p className="text-muted-foreground text-center text-sm">
+          {t("copyright", { year: new Date().getFullYear() })}
+        </p>
       </div>
     </footer>
   );
